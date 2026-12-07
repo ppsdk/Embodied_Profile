@@ -53,6 +53,17 @@ Planner KV、语义条件缓存和层级 Agent 预取不属于当前论文主线
 
 使用上一观测 KV 启动去噪的条件流水保留为备选。V-AEFusion §5.3 已实现这类重叠，并报告了旧条件步数与时延和成功率的权衡。继续开发需要与固定步数策略直接比较，并量化额外算力、回退率和任务表现。候选方法是否值得作为论文贡献，取决于实测重叠能否缩短真机发令关键路径，并在相同任务条件下维持动作质量。[V-AEFusion §5.3](https://arxiv.org/html/2604.24447#S5.SS3)
 
+### 同请求的 VLM–Action Expert KV 交接（待验证）
+
+**研究假设。** 固定本轮观测、权重和去噪步数，让 VLM 将一组层的 KV 直接写入后续各轮去噪都能读取的缓冲。在该组数据可读、Expert 的上一组激活就绪后，启动首轮 Expert 的对应层组。以设备侧依赖表达就绪条件。交接粒度影响首轮可重叠的计算，生产和消费布局影响跨边界写读，捕获方式影响提交次数与可见的依赖点。需要在相同精度下比较这些选择对完整请求关键路径的共同影响。
+
+- **依赖。** OpenPI JAX 默认做完整的前缀前向再进入去噪循环。训练代码已有前后缀联合前向。对应层的动作 attention 需要本层前缀 KV 和上一层动作激活。首轮初始噪声可提前确定，后续轮次依赖上一轮更新后的完整动作样本。首轮重叠收益按一次计算，KV 布局影响按实际读写次数计量。源码中的前后缀 KV 拼接只确认逻辑操作，设备上有无独立拼接、重排或临时写回需要核对优化后的 HLO 和 GPU 时间线。[OpenPI 采样](https://github.com/Physical-Intelligence/openpi/blob/215abfb217dbac7d5f1273282331b9b1866c0479/src/openpi/models/pi0.py) · [Gemma attention](https://github.com/Physical-Intelligence/openpi/blob/215abfb217dbac7d5f1273282331b9b1866c0479/src/openpi/models/gemma.py)
+- **基线。** FlashRT-PAI 已展示 π0.5 的 context 和 action 两段图通过固定地址 KV 缓冲直接交接，还在 Expert 内部实现 kernel launch overlap。SGLang 已合并 prefix 图捕获，并在其实现中将可被覆盖的 KV 复制入动作图缓冲。V-AEFusion 使用上轮观测 KV 启动早期去噪步，Reflex 采用持续视觉生产与动作消费。拟检验的增量是，在共享 KV 已建立的强基线之上，利用**同一次观测的分层 KV 就绪**让首轮计算提前，并测定这种重叠何时缩短完整请求。[FlashRT-PAI §3.3–3.4 与附录 A.1、A.3](https://arxiv.org/html/2610.24349) · [SGLang PR #34256](https://github.com/sgl-project/sglang/pull/34256) · [V-AEFusion §5.3](https://arxiv.org/html/2604.24447#S5.SS3) · [Reflex §3.3](https://arxiv.org/html/2607.14695v2#S3.SS3)
+- **最小对照。** 先比较现有强编译路径与同布局的分组串行路径，量出分组本身的成本。保持分组、算子、KV 布局、图回放策略和输入一致，仅把 Expert 的等待条件从“全部前缀完成”改成“对应前缀组就绪”。先试一个中间分界，记录首轮完成、完整动作块就绪、同 GPU 并发造成的阶段减速，以及显存和片外读写。若全请求收益能稳定覆盖分组成本，再比较通用写出加必要转换与消费者直写，以及多图回放与可保留同一依赖的单个多流图。[CUDA Graph 跨流依赖](https://docs.nvidia.com/cuda/cuda-programming-guide/04-special-topics/cuda-graphs.html)
+- **RTC 与真机。** RTC 开启组固定原有旧动作参考、延迟估计和引导参数，以同一观测、噪声与步数比较首轮速度场、引导项和最终动作。若走原版 RTC 的 VJP 路径，则分别追踪 Expert 前向与 VJP，并保留所需的前向中间量。离线检验通过后，在现有固定接管规则下追踪 `KV 组可读 → 首轮完成 → 动作块就绪 → 接管 → 首条新 SDK 指令`。若只增加就绪余量，报告模型时延和余量变化。若分组收益落入测量波动、或被 GPU 争用抵消，保持串行交接，依据 trace 决定是否深入去噪的重复访存或 RTC 引导路径。[RTC §3.1](https://arxiv.org/html/2506.07339) · [Piper 历史分析](piper-profile-analysis.md)
+
+2026-12-07 定向核查 OpenPI、CUDA 官方文档、SGLang 已合并 PR 及 FlashRT-PAI、V-AEFusion、Reflex 的相关方法段落，未复现论文实验或审计全部后端代码。Chrome 的 Google Scholar 查询超时。OpenAlex 的 VLA action expert latency 等查询未返回相关记录，Crossref 的 action expert／layer pipeline 查询取得题录，以 PMLR 和作者正文核实方法。ACM DL、IEEE Xplore 使用域名检索补查 KV handoff 与 dependency-aware layer pipeline，未覆盖库内完整索引。本轮未跑目标 GPU 和真机原型，最近邻结论仍是定向核查结果。
+
 ## 推理时 RTC 与小规模微调
 
 先用相同 checkpoint 采集推理时 RTC 关闭和开启的部署基线。根据 trace 选定优化后，再完成“基线／优化 × 推理时 RTC 关／开”四格对照。两种 RTC 条件均保持异步执行。在每种 RTC 条件内，离线配对固定选中帧、本体状态、初始噪声、精度和去噪步数。RTC 开启时同时固定旧动作参考、时间对齐、预计延迟和引导参数。新块使用当前选中观测的前缀，旧动作参考参与采样引导。分别统计推理期间执行的旧块步数和结果就绪后继续执行的旧块步数，并记录旧块耗尽、接管时槽和控制空等。
