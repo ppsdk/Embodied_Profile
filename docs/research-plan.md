@@ -4,6 +4,8 @@
 
 论文主线是**单机器人纯 VLA 推理的体系结构与运行时协同优化**。先在 LIBERO 用 π0.5、π0 和 SmolVLA 完成闭环仿真、逐请求 trace 与 GPU 剖析，再用匹配的 π0.5 checkpoint 在 Piper 测量实际观测采集到首条使用新动作块的 SDK 指令下发。定位视觉编码、VLM／prefill、Action Expert 去噪、数据搬运、动作接管和低层发令之间的等待与重叠。每个模型在各自的对照组内固定 checkpoint 以隔离系统优化收益，后续可小规模微调。参考链路见[文档一](vla-deployment-reference.docx)与[中英对照论文阅读页](reader/index.html)第 3 节。
 
+论文正文第 4 节定义[推理与执行节拍](reader/index.html#cadence)，给出六段计时、连续请求示例和从候选就绪到实际发令的时槽模型。第 5 节给出[同一观测的分层 KV 交接](reader/index.html#kv-handoff)及 RTC 对照。第 7 节汇报 Piper 历史时序，明确分层交接的性能仍待验证。
+
 ### 实验路线 · LIBERO 仿真 → Piper 真机
 
 1. **复现 LIBERO 基线。** 从 LIBERO-Spatial 和 LIBERO-Object 的小规模共同任务子集起步。用 OpenPI 的 LIBERO 客户端核对 π0.5 的任务与动作接口，并依次跑通表中的三个公开权重。OpenPI 示例在动作队列耗尽时同步调用推理，随后推进仿真。测延迟传导前，给三个模型接入同一套能独立推进的异步控制时钟。[LIBERO 官方库](https://github.com/Lifelong-Robot-Learning/LIBERO) · [OpenPI LIBERO 客户端](https://github.com/Physical-Intelligence/openpi/blob/main/examples/libero/main.py)

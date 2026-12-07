@@ -41,10 +41,14 @@
 <span lang="en" data-language="en">2 Related Work</span></a></li>
           <li><a href="#deployment"><span lang="zh-CN" data-language="zh">3  端到端测量的参考部署链路</span>
 <span lang="en" data-language="en">3 Reference Deployment for End-to-End Measurement</span></a></li>
-          <li><a href="#tracing"><span lang="zh-CN" data-language="zh">4  端到端 Trace 采集与分析</span>
-<span lang="en" data-language="en">4 End-to-End Trace Collection and Analysis</span></a></li>
-          <li><a href="#results"><span lang="zh-CN" data-language="zh">5  结果与讨论</span>
-<span lang="en" data-language="en">5 Results and Discussion</span></a></li>
+          <li><a href="#cadence"><span lang="zh-CN" data-language="zh">4  推理与执行节拍</span>
+<span lang="en" data-language="en">4 Inference and Execution Timing</span>
+</a></li>
+          <li><a href="#kv-handoff"><span lang="zh-CN" data-language="zh">5  同一观测的分层 KV 交接</span>
+<span lang="en" data-language="en">5 Layer-Grouped KV Handoff Within One Observation</span>
+</a></li>
+          <li><a href="#tracing"><span lang="zh-CN" data-language="zh">6  端到端 Trace 采集与分析</span><span lang="en" data-language="en">6 End-to-End Trace Collection and Analysis</span></a></li>
+          <li><a href="#results"><span lang="zh-CN" data-language="zh">7  前期观测与待验证结果</span><span lang="en" data-language="en">7 Preliminary Observations and Pending Validation</span></a></li>
           <li><a href="#references"><span lang="zh-CN" data-language="zh">参考文献</span>
 <span lang="en" data-language="en">References</span></a></li>
         </ul>
@@ -104,8 +108,8 @@
 <h2 class="pair paper-heading" id="abstract-title" data-index="摘要 / Abstract" data-source="2"><span lang="zh-CN" data-language="zh">摘要</span>
 <span lang="en" data-language="en">Abstract</span></h2>
       <div class="block pair target-block" id="paragraph-3" data-index="摘要 / Abstract" data-source="3">
-<p lang="zh-CN" data-language="zh">动作块式视觉语言动作（VLA）策略允许机器人在下一轮推理期间继续执行旧计划。观测传输、GPU 计算、动作接管和指令下发跨越多个时间边界，局部加速的收益取决于它是否改变了新动作实际生效的时槽。本研究在真机闭环中关联这些逐请求事件，依据关键路径和尾延迟定位瓶颈，再优化相应的推理或执行环节。对照同时测量优化环节的开销、观测到首条新指令的时延以及动作与任务表现。当前稿件给出测量与验证设计，实测结果待采集。</p>
-<p lang="en" data-language="en">Action-chunking vision-language-action (VLA) policies allow the robot to continue executing its previous plan while the next inference request runs. Observation transfer, GPU computation, action-chunk handoff, and command dispatch span several timing boundaries. The benefit of a local speedup depends on whether the new action can take effect in an earlier control slot. This study links these per-request events on a physical robot, uses the critical path and tail latency to identify bottlenecks, and optimizes the relevant inference or execution stage. The comparisons measure the cost of the optimized stage, latency from observation to the first new command, and action and task performance. This draft describes the measurement and validation design. The planned measurements remain pending.</p>
+<p lang="zh-CN" data-language="zh">动作块式视觉语言动作（VLA）策略允许机器人在下一轮推理期间继续执行旧计划。观测采集、GPU 计算、候选校验、动作接管和首条指令下发分属不同时间边界。本文按相邻请求建立推理与控制的统一追踪口径，区分预测覆盖、实际块更新和接管余量，并提出同一观测的分层 KV 交接。该方法联合选择层组分界、KV 布局和图执行方式，使首轮 Action Expert 有机会与后部前缀计算重叠。现有 Piper 记录为固定接管时槽吸收推理时延变化提供了例证。计划在 LIBERO 用 π0.5、π0 和 SmolVLA 做配对验证，再在 Piper 检验收益能否传到真实发令。</p>
+<p lang="en" data-language="en">Action-chunking vision-language-action (VLA) policies let a robot execute its old plan while the next inference request runs. Observation capture, GPU computation, validation, chunk handoff, and first command dispatch have distinct timing boundaries. This study traces consecutive inference requests and control events, distinguishing prediction coverage, actual chunk updates, and handoff headroom. We propose layer-grouped KV handoff within one observation, jointly selecting group boundaries, layout, and graph execution so the first Action Expert iteration can overlap with later prefix computation. Existing Piper traces illustrate how a fixed handoff slot absorbs variations in inference latency. We plan matched LIBERO experiments with π0.5, π0, and SmolVLA before testing whether the gains reach command dispatch on Piper.</p>
 </div>
       <div class="block pair target-block" id="paragraph-4" data-index="摘要 / Abstract" data-source="4">
 <p lang="zh-CN" data-language="zh">关键词　具身智能，视觉语言动作模型，端到端时延，运行时追踪，GPU 性能剖析</p>
@@ -120,8 +124,8 @@
 <p lang="en" data-language="en">An asynchronous VLA can continue executing the previous chunk while it captures a new observation and generates a new chunk. In closed-loop control, the dispatch time of the first command based on the new observation depends on observation transfer, model computation, candidate validation, the policy period, and driver submission. Two requests that finish GPU computation at the same time may still take effect in different control cycles because of differences in validation or dispatch slots.</p>
 </div>
       <div class="block pair target-block" id="paragraph-7" data-index="1  引言 / 1 Introduction" data-source="7">
-<p lang="zh-CN" data-language="zh">研究首先回答两个问题。哪些阶段决定从观测采集到首条新指令下发的延迟和长尾。改变 GPU 路径的耗时，在哪些条件下会改变动作块的接管时槽。先在已有的稳定部署上采集 trace，剖析常态和长尾请求，再据结果选定 GPU 侧问题或进一步检查控制链路。</p>
-<p lang="en" data-language="en">This study first asks which stages determine latency and its tail from observation capture to dispatch of the first new command, and under what conditions a change in GPU latency moves the action-chunk handoff to a different control slot. We collect traces from an existing stable deployment, examine normal and tail requests, and use the findings to select a GPU-side problem or investigate the control path further.</p>
+<p lang="zh-CN" data-language="zh">研究首先回答两个问题。哪些环节和节拍决定从观测采集到首条新指令下发的时延与长尾。保持同一观测和求解语义时，VLM 按层交出 KV 能使 Action Expert 的首轮提前多少，以及收益能否改变接管时槽。为此先建立连续请求的时序模型和逐请求 trace，再用仿真对照定位净收益，并在真机复核观测到发令的完整路径。</p>
+<p lang="en" data-language="en">The study asks which stages and cadences determine observation-to-dispatch latency and its tail, and how much earlier the first Action Expert iteration can complete when the VLM hands off KV by layer group with the same observation and solver semantics. We test whether that gain changes the handoff slot. We first define the timing of consecutive requests and per-request tracing, then use paired simulation studies to locate net gains and verify the full observation-to-dispatch path on hardware.</p>
 </div>
       </section>
       <section class="paper-section" id="related" aria-labelledby="related-title">
@@ -433,104 +437,382 @@
 <p lang="en" data-language="en">If B becomes ready between the 80 ms and 100 ms boundaries, it starts from B[<a class="citation" href="#ref-5">5</a>] at 100 ms and has 45 steps left. With a fixed four-step interval, the controller can dispatch request #3 at the 80 ms handoff to B, setting s_obs = 4. Its result arrives at 156 ms and takes over from C[<a class="citation" href="#ref-4">4</a>] at 160 ms. This schedule uses the validated B as the previous chunk and assumes the sensor observation is aligned with the request.</p>
 </div>
       </section>
-      <section class="paper-section" id="tracing" aria-labelledby="tracing-title">
-<h2 class="pair paper-heading" id="tracing-title" data-index="Trace 采集与分析 / Trace Collection and Analysis" data-source="56"><span lang="zh-CN" data-language="zh">4  端到端 Trace 采集与分析</span>
-<span lang="en" data-language="en">4 End-to-End Trace Collection and Analysis</span></h2>
-      <h3 class="pair paper-heading target-block" id="measurement" data-index="4.1  首轮测量配置 / 4.1 Initial Measurement Setup" data-source="57"><span lang="zh-CN" data-language="zh">4.1  首轮测量配置</span>
-<span lang="en" data-language="en">4.1 Initial Measurement Setup</span></h3>
-      <div class="block pair target-block" id="paragraph-58" data-index="4.1  首轮测量配置 / 4.1 Initial Measurement Setup" data-source="58">
-<p lang="zh-CN" data-language="zh">选择一个已有稳定闭环的真机任务和一个匹配 checkpoint。记录机器人、相机和驱动配置、观察与动作语义、实际策略与发令频率、GPU、推理后端版本、数值精度、去噪步数和热身状态。首轮保持现有控制逻辑与推理预算，采集自然运行的请求。先检查事件关联和记录开销，再进行重复试次。</p>
-<p lang="en" data-language="en">Select a stable closed-loop physical-robot task and a matching checkpoint. Record the robot, camera and driver configuration, observation and action semantics, actual policy and dispatch rates, GPU, backend version, numerical precision, denoising steps, and warmup state. Keep the existing control logic and inference budget and record naturally occurring requests. Check event linkage and tracing overhead before repeating trials.</p>
+      <section id="cadence" class="paper-section" aria-labelledby="cadence-title"><h2 id="cadence-title" class="pair paper-heading target-block" data-source="56" data-index="4  推理与执行节拍 / 4 Inference and Execution Timing">
+<span lang="zh-CN" data-language="zh">4  推理与执行节拍</span>
+<span lang="en" data-language="en">4 Inference and Execution Timing</span>
+</h2>
+<h3 id="clocks-and-rates" class="pair paper-heading target-block" data-source="57" data-index="4.1  时钟与动作时间契约 / 4.1 Clocks and the Action Timing Contract">
+<span lang="zh-CN" data-language="zh">4.1  时钟与动作时间契约</span>
+<span lang="en" data-language="en">4.1 Clocks and the Action Timing Contract</span>
+</h3>
+<div id="cadence-contract" class="block pair target-block" data-source="58" data-index="4.1  时钟与动作时间契约 / 4.1 Clocks and the Action Timing Contract">
+<p lang="zh-CN" data-language="zh">相机采样、策略动作消费和底层发令各有独立节拍。设策略动作步距为 Δ，H 为模型预测的动作行数，K 为一次接管后计划提交的动作数，D 为发起下一请求时预留的旧动作步数，N 为求解器去噪迭代数。HΔ 是预测覆盖时间，连续且无漏期时 KΔ 给出名义块更新间隔，DΔ 给出请求到计划接管的名义窗口。N 改变生成计算量。实际更新间隔由相邻两块的首条 SDK 指令时间差测得，实际旧块余量还受候选有效期与下游已锁定指令约束。</p>
+<p lang="en" data-language="en">Camera capture, policy-action consumption, and low-level dispatch each run on their own cadence. Let Δ be the duration of one policy action, H the number of predicted action rows, K the number of actions scheduled after each handoff, D the number of old actions reserved at request launch, and N the number of denoising iterations. HΔ is the prediction coverage. With uninterrupted execution, KΔ is the nominal chunk update interval and DΔ is the nominal interval from request to planned handoff. N changes computation. We measure the actual update interval between the first SDK commands of successive chunks. Candidate validity and downstream commitments also limit the executable remainder of the old chunk.</p>
 </div>
-      <h3 class="pair paper-heading target-block" id="clocks" data-index="4.2  事件与时钟对齐 / 4.2 Event and Clock Alignment" data-source="59"><span lang="zh-CN" data-language="zh">4.2  事件与时钟对齐</span>
-<span lang="en" data-language="en">4.2 Event and Clock Alignment</span></h3>
-      <div class="block pair target-block" id="paragraph-60" data-index="4.2  事件与时钟对齐 / 4.2 Event and Clock Alignment" data-source="60">
+<div id="deployment-rates" class="block pair target-block" data-source="59" data-index="4.1  时钟与动作时间契约 / 4.1 Clocks and the Action Timing Contract">
+<p lang="zh-CN" data-language="zh">以 Piper 的历史 30 Hz 配置为例，H50 对应约 1.67 s 的部署动作覆盖，K15 或 K25 的名义更新间隔分别为 500 或 833.3 ms，D8 的名义窗口约为 266.7 ms。这些值采用该部署的实际消费步距。RTC 论文的 50 Hz 参考配置与第 3 节所示的独立 100 Hz 应用层发令是其他时间契约。在 LIBERO 中，仿真控制 tick 和策略推理墙钟分别记录，按预先定义的延迟映射或独立控制时钟联动。[<a class="citation" href="#ref-1">1</a>, <a class="citation" href="#ref-17">17</a>]</p>
+<p lang="en" data-language="en">In the historical 30 Hz Piper configuration, H50 covered about 1.67 s at the deployed consumption rate. K15 and K25 gave nominal update intervals of 500 and 833.3 ms, respectively, and D8 gave a nominal window of about 266.7 ms. These values follow the measured deployment’s action cadence. The 50 Hz reference setup in the RTC paper and the separate 100 Hz application dispatch in Section 3 use different timing contracts. LIBERO logs simulation ticks and policy wall-clock time separately, linking them with a prespecified delay mapping or an independently paced control clock. [<a class="citation" href="#ref-1">1</a>, <a class="citation" href="#ref-17">17</a>]</p>
+</div>
+<h3 id="per-request-timing" class="pair paper-heading target-block" data-source="60" data-index="4.2  逐请求计时边界 / 4.2 Per-Request Timing Boundaries">
+<span lang="zh-CN" data-language="zh">4.2  逐请求计时边界</span>
+<span lang="en" data-language="en">4.2 Per-Request Timing Boundaries</span>
+</h3>
+<div id="latency-clock" class="block pair target-block" data-source="61" data-index="4.2  逐请求计时边界 / 4.2 Per-Request Timing Boundaries">
+<p lang="zh-CN" data-language="zh">一项请求以实际使用的观测为起点。三路图像分别记录 frame ID、曝光或曝光估计、主机到达时间及对齐时使用的本体状态时间。主指标取该请求所用最老图像的曝光时刻 t_obs，并报告最老与最新视角之间的采集跨度。曝光时刻用于计算观测年龄，动作索引由计划自己的策略时间原点对齐。首条新指令的终点 t_sdk 取首次携带该动作块 ID 的 SDK 调用入口。若获得 CAN 发包或物理响应事件，另行对应。跨设备时钟需估计偏移与误差，无法可靠映射的间隔在各自的时钟域内报告。</p>
+<p lang="en" data-language="en">Each request starts from the observation it actually uses. For each of the three images, log the frame ID, exposure time or estimate, host arrival time, and timestamp of the proprioceptive state used for alignment. The primary metric uses the exposure time t_obs of the oldest image consumed by the request and also reports the capture spread across views. Exposure determines observation age, while action indices are aligned to the plan’s policy-time origin. The endpoint t_sdk is the entry into the first SDK call carrying that chunk ID. CAN transmission and physical response can be linked as additional events when available. For clocks on different devices, estimate the offset and its uncertainty. Report intervals within their original clock domains when alignment is unreliable.</p>
+</div>
+<figure id="table-8" class="paper-table target-block" data-index="表 8　从实际观测到首条新指令的六段测量 / Table 8. Six measurement intervals from the selected observation to the first new command" data-source="62"><figcaption id="caption-8" class="pair"><span lang="zh-CN" data-language="zh">表 8　从实际观测到首条新指令的六段测量</span>
+<span lang="en" data-language="en">Table 8. Six measurement intervals from the selected observation to the first new command</span>
+</figcaption><div role="region" tabindex="0" class="table-scroll" aria-labelledby="caption-8"><table>
+<thead><tr>
+<th scope="col">
+<span lang="zh-CN" data-language="zh">区间</span>
+<span lang="en" data-language="en">Interval</span>
+</th>
+<th scope="col">
+<span lang="zh-CN" data-language="zh">事件与开销</span>
+<span lang="en" data-language="en">Events and costs</span>
+</th>
+</tr></thead>
+<tbody>
+<tr>
+<td>
+<span lang="zh-CN" data-language="zh">t_obs → t_req</span>
+<span lang="en" data-language="en">t_obs → t_req</span>
+</td>
+<td>
+<span lang="zh-CN" data-language="zh">相机读出与传输、帧缓冲、多视角对齐、选帧及等待发起。</span>
+<span lang="en" data-language="en">Camera readout and transfer, frame buffering, alignment across views, frame selection, and waiting to issue the request.</span>
+</td>
+</tr>
+<tr>
+<td>
+<span lang="zh-CN" data-language="zh">t_req → t_gpu0</span>
+<span lang="en" data-language="en">t_req → t_gpu0</span>
+</td>
+<td>
+<span lang="zh-CN" data-language="zh">请求发起至首个模型 kernel。包括预处理、上传、本地或远端排队、H2D 与提交等待。</span>
+<span lang="en" data-language="en">Request start to the first model kernel. Includes preprocessing, upload, local or remote queuing, H2D, and submission delay.</span>
+</td>
+</tr>
+<tr>
+<td>
+<span lang="zh-CN" data-language="zh">t_gpu0 → t_gpu1</span>
+<span lang="en" data-language="en">t_gpu0 → t_gpu1</span>
+</td>
+<td>
+<span lang="zh-CN" data-language="zh">首末计算 kernel 之间的 GPU span。拆视觉编码、前缀 prefill、各轮 Expert 去噪、RTC 引导和更新。另报告 kernel 忙时间并集。</span>
+<span lang="en" data-language="en">GPU span between the first and last compute kernels. Trace visual encoding, prefix prefill, each Expert denoising iteration, RTC guidance, and the update. Report the union of kernel busy intervals separately.</span>
+</td>
+</tr>
+<tr>
+<td>
+<span lang="zh-CN" data-language="zh">t_gpu1 → t_cli</span>
+<span lang="en" data-language="en">t_gpu1 → t_cli</span>
+</td>
+<td>
+<span lang="zh-CN" data-language="zh">末计算 kernel 至客户端结果就绪。包括同步、D2H、输出变换、网络回传和解包。</span>
+<span lang="en" data-language="en">Last compute kernel to client-side result readiness. Includes synchronization, D2H, output transforms, network return, and deserialization.</span>
+</td>
+</tr>
+<tr>
+<td>
+<span lang="zh-CN" data-language="zh">t_cli → t_swap</span>
+<span lang="en" data-language="en">t_cli → t_swap</span>
+</td>
+<td>
+<span lang="zh-CN" data-language="zh">客户端结果就绪至新块接管。分别记录通过预校验的 t_valid、控制时槽等待、时间对齐与接缝检查。</span>
+<span lang="en" data-language="en">Client-side result readiness to chunk handoff. Record preliminary validation time t_valid, waiting for a control slot, temporal alignment, and transition checks separately.</span>
+</td>
+</tr>
+<tr>
+<td>
+<span lang="zh-CN" data-language="zh">t_swap → t_sdk</span>
+<span lang="en" data-language="en">t_swap → t_sdk</span>
+</td>
+<td>
+<span lang="zh-CN" data-language="zh">接管至首条新指令。包括目标选择、插值或限幅、发令周期等待与 SDK 调用。</span>
+<span lang="en" data-language="en">Handoff to the first new command. Includes target selection, interpolation or clipping, waiting for dispatch, and the SDK call.</span>
+</td>
+</tr>
+</tbody>
+</table></div></figure><div id="latency-sum" class="block pair target-block" data-source="63" data-index="4.2  逐请求计时边界 / 4.2 Per-Request Timing Boundaries">
+<p lang="zh-CN" data-language="zh">对可对齐的请求，端到端时延 T_e2e = t_sdk − t_obs 等于表 8 六个相邻区间之和。统计先按请求计算，再分别求 P50、P95 与有效样本数。GPU 内部执行按事件依赖还原重叠，GPU span 包含 kernel 间空隙，kernel 忙时间取各计算区间的并集。同一发令时刻的观测年龄、相邻新块的发令间隔和控制空等应分别报告。未接管、被替换以及超期请求保留在全体请求的分母。</p>
+<p lang="en" data-language="en">For requests on aligned clocks, end-to-end latency T_e2e = t_sdk − t_obs equals the sum of the six adjacent intervals in Table 8. Calculate intervals per request before reporting P50, P95, and valid counts for each metric. Reconstruct overlaps from GPU dependencies. The GPU span includes gaps between kernels, and kernel busy time is the union of compute intervals. Report observation age at dispatch, the interval between successive chunk updates, and control stalls separately. Retain uncommitted, superseded, and late requests in the overall request denominator.</p>
+</div>
+<h3 id="adjacent-requests" class="pair paper-heading target-block" data-source="64" data-index="4.3  相邻请求与旧动作消费 / 4.3 Consecutive Requests and Old-Action Consumption">
+<span lang="zh-CN" data-language="zh">4.3  相邻请求与旧动作消费</span>
+<span lang="en" data-language="en">4.3 Consecutive Requests and Old-Action Consumption</span>
+</h3>
+<div id="timing-example-setup" class="block pair target-block" data-source="65" data-index="4.3  相邻请求与旧动作消费 / 4.3 Consecutive Requests and Old-Action Consumption">
+<p lang="zh-CN" data-language="zh">以 30 Hz、K15、D8 构造两轮示例。令 A 的首条指令在控制 tick 0 发出。B 在 tick 7 的旧动作提交之前发起，C 在 B 开始执行后以同样规则发起。相机持续采集，每次请求独立绑定实际选中的帧与本体状态。示例令 B 和 C 从请求到预校验通过都耗时 120 ms，并设客户端就绪与预校验通过同时发生且接缝检查通过。</p>
+<p lang="en" data-language="en">Consider two consecutive requests at 30 Hz with K15 and D8. The first command from A is dispatched at control tick 0. Request B at tick 7 before dispatching its old action, and request C after B starts executing using the same rule. Cameras continue to capture frames, and each request binds its selected frames and proprioceptive state. In this example, B and C each take 120 ms from request to preliminary validation with client readiness and validation occurring together. Both pass the transition check.</p>
+</div>
+<figure id="table-9" class="paper-table target-block" data-index="表 9　执行 A 时计算 B、执行 B 时计算 C 的节拍示例 / Table 9. Computing B during A and C during B" data-source="66"><figcaption id="caption-9" class="pair"><span lang="zh-CN" data-language="zh">表 9　执行 A 时计算 B、执行 B 时计算 C 的节拍示例</span>
+<span lang="en" data-language="en">Table 9. Computing B during A and C during B</span>
+</figcaption><div role="region" tabindex="0" class="table-scroll" aria-labelledby="caption-9"><table>
+<thead><tr>
+<th scope="col">
+<span lang="zh-CN" data-language="zh">时刻</span>
+<span lang="en" data-language="en">Time</span>
+</th>
+<th scope="col">
+<span lang="zh-CN" data-language="zh">控制侧与推理侧事件</span>
+<span lang="en" data-language="en">Control and inference events</span>
+</th>
+</tr></thead>
+<tbody>
+<tr>
+<td>
+<span lang="zh-CN" data-language="zh">tick 0，0 ms</span>
+<span lang="en" data-language="en">Tick 0, 0 ms</span>
+</td>
+<td>
+<span lang="zh-CN" data-language="zh">开始提交 A，相机继续采集。</span>
+<span lang="en" data-language="en">Begin submitting A while camera capture continues.</span>
+</td>
+</tr>
+<tr>
+<td>
+<span lang="zh-CN" data-language="zh">tick 7，约 233.3 ms</span>
+<span lang="en" data-language="en">Tick 7, about 233.3 ms</span>
+</td>
+<td>
+<span lang="zh-CN" data-language="zh">A 已提交 7 步。绑定 B 的观测与旧块快照，启动 B。A 在 tick 7–14 继续提交旧动作。</span>
+<span lang="en" data-language="en">Seven actions from A have been submitted. Bind B’s observation and old-chunk snapshot and launch B. Continue submitting A at ticks 7–14.</span>
+</td>
+</tr>
+<tr>
+<td>
+<span lang="zh-CN" data-language="zh">约 353.3 ms</span>
+<span lang="en" data-language="en">About 353.3 ms</span>
+</td>
+<td>
+<span lang="zh-CN" data-language="zh">B 通过预校验。A 自 B 发起后已提交 4 步，仍由 A 覆盖当前控制窗口。</span>
+<span lang="en" data-language="en">B passes preliminary validation. Four actions from A have been submitted since B started. A still covers the current control window.</span>
+</td>
+</tr>
+<tr>
+<td>
+<span lang="zh-CN" data-language="zh">tick 15，500 ms</span>
+<span lang="en" data-language="en">Tick 15, 500 ms</span>
+</td>
+<td>
+<span lang="zh-CN" data-language="zh">B 在计划边界接管。对齐偏移为 8 步，第一条来自 B[<a class="citation" href="#ref-8">8</a>]。</span>
+<span lang="en" data-language="en">B takes over at the planned boundary. The alignment offset is eight steps, so the first command comes from B[<a class="citation" href="#ref-8">8</a>].</span>
+</td>
+</tr>
+<tr>
+<td>
+<span lang="zh-CN" data-language="zh">tick 22，约 733.3 ms</span>
+<span lang="en" data-language="en">Tick 22, about 733.3 ms</span>
+</td>
+<td>
+<span lang="zh-CN" data-language="zh">B 已提交 7 步。绑定 C 的实际选帧和状态，执行 B 的同时启动 C。</span>
+<span lang="en" data-language="en">Seven actions from B have been submitted. Bind the frames and state selected for C and launch it while B continues executing.</span>
+</td>
+</tr>
+<tr>
+<td>
+<span lang="zh-CN" data-language="zh">约 853.3 ms，随后 tick 30（1000 ms）</span>
+<span lang="en" data-language="en">About 853.3 ms, then tick 30 at 1000 ms</span>
+</td>
+<td>
+<span lang="zh-CN" data-language="zh">C 先通过预校验，随后在下一计划边界从 C[<a class="citation" href="#ref-8">8</a>] 接管。</span>
+<span lang="en" data-language="en">C first passes preliminary validation and then takes over from C[<a class="citation" href="#ref-8">8</a>] at the next planned boundary.</span>
+</td>
+</tr>
+</tbody>
+</table></div></figure><div id="separate-rtc-and-consumed" class="block pair target-block" data-source="67" data-index="4.3  相邻请求与旧动作消费 / 4.3 Consecutive Requests and Old-Action Consumption">
+<p lang="zh-CN" data-language="zh">请求发起时，RTC 用 d̂ 和对齐后的旧动作重叠段作为采样条件。t_cli 时统计推理期间实际下发的旧动作数 d_ready，t_swap 时再统计就绪后继续下发的旧动作，并使用候选自己的动作时间原点计算 d_use。只有时间轴均匀且无保持、跳步或漏周期时，d_use 才等于请求后下发的旧动作总数。RTC 关与开沿用同样的异步执行与接管策略。[<a class="citation" href="#ref-1">1</a>]</p>
+<p lang="en" data-language="en">At request launch, RTC conditions sampling on d̂ and the aligned overlap with the old chunk. At t_cli, count the old actions actually sent during inference as d_ready. At t_swap, count those sent after readiness and calculate d_use from the candidate’s own action-time origin. Only with uniform timing and no holds, skips, or missed cycles does d_use equal the number of old actions sent after launch. The RTC-off and RTC-on conditions use the same asynchronous execution and handoff policy. [<a class="citation" href="#ref-1">1</a>]</p>
+</div>
+<h3 id="slot-transfer" class="pair paper-heading target-block" data-source="68" data-index="4.4  推理收益何时传到发令 / 4.4 When Inference Gains Reach Command Dispatch">
+<span lang="zh-CN" data-language="zh">4.4  推理收益何时传到发令</span>
+<span lang="en" data-language="en">4.4 When Inference Gains Reach Command Dispatch</span>
+</h3>
+<div id="slot-model" class="block pair target-block" data-source="69" data-index="4.4  推理收益何时传到发令 / 4.4 When Inference Gains Reach Command Dispatch">
+<p lang="zh-CN" data-language="zh">令 b 为该请求计划接管的时槽边界，q(t) 为不早于 t 的下一个允许接管的时槽。在已通过预校验且能在槽内完成对齐与接缝检查的简化条件下，首个可用时槽为 q(max(b, t_valid))。实际接管 t_swap 和首条指令 t_sdk 仍由埋点测量。若候选无法在允许的时槽覆盖有效动作，记录迟到或未接管，并记录控制是否仍有有效旧动作可发。</p>
+<p lang="en" data-language="en">Let b be the planned handoff boundary for the request, and let q(t) return the next permissible handoff slot at or after t. If preliminary validation has passed and alignment and transition checks fit in that slot, the first eligible slot is q(max(b, t_valid)). We still measure actual handoff t_swap and first dispatch t_sdk from the trace. If the candidate cannot supply a valid action in an eligible slot, log it as late or uncommitted and record whether the controller still has a valid old action.</p>
+</div>
+<div id="slot-slack" class="block pair target-block" data-source="70" data-index="4.4  推理收益何时传到发令 / 4.4 When Inference Gains Reach Command Dispatch">
+<p lang="zh-CN" data-language="zh">固定观测与接管规则时，t_valid 在 b 之前继续提前只增加接管余量 b − t_valid。只有优化跨过允许接管的时槽，实际发令才可能提前。即使 b 固定，较短的推理也可能为更晚选帧留下时间。验证该效果需要独立改变请求时机，并核对实际消费的 frame ID 与曝光时刻。由此分别评价GPU 与请求就绪收益、接管提前量、观测年龄和任务结果。</p>
+<p lang="en" data-language="en">With a fixed observation and handoff policy, moving t_valid earlier while it already precedes b only increases handoff headroom b − t_valid. Dispatch can move earlier when the optimization crosses a permissible handoff slot. A shorter inference time may also allow later frame selection while b stays fixed. Testing that effect requires an independent change to request timing and verification of the frame IDs and exposure times actually used. We therefore evaluate GPU and request-readiness gains, handoff advancement, observation age, and task outcomes separately.</p>
+</div></section>
+      <section id="kv-handoff" class="paper-section" aria-labelledby="kv-handoff-title"><h2 id="kv-handoff-title" class="pair paper-heading target-block" data-source="71" data-index="5  同一观测的分层 KV 交接 / 5 Layer-Grouped KV Handoff Within One Observation">
+<span lang="zh-CN" data-language="zh">5  同一观测的分层 KV 交接</span>
+<span lang="en" data-language="en">5 Layer-Grouped KV Handoff Within One Observation</span>
+</h2>
+<h3 id="kv-dependency" class="pair paper-heading target-block" data-source="72" data-index="5.1  首轮去噪的数据依赖 / 5.1 Data Dependencies in the First Denoising Iteration">
+<span lang="zh-CN" data-language="zh">5.1  首轮去噪的数据依赖</span>
+<span lang="en" data-language="en">5.1 Data Dependencies in the First Denoising Iteration</span>
+</h3>
+<div id="exact-kv" class="block pair target-block" data-source="73" data-index="5.1  首轮去噪的数据依赖 / 5.1 Data Dependencies in the First Denoising Iteration">
+<p lang="zh-CN" data-language="zh">OpenPI 的默认 π0.5 采样先完成前缀 prefill，再让 Expert 复用各层前缀 KV 进行去噪。对相互对应的层，Expert 的 attention 需要本层前缀 KV 与 Expert 的上一层激活。本文拟将连续层划分为相同的组。在 VLM 写完本轮观测的第一组 KV 后，Expert 可以开始首轮第一组，VLM 与此同时计算后续组。第二组 Expert 同时等待第二组 KV 和第一组 Expert 的输出。首轮完成整体更新后，后续各轮依照原求解顺序复用完整的前缀 KV。该安排固定 checkpoint、输入观测、采样噪声和去噪次数。[<a class="citation" href="#ref-2">2</a>]</p>
+<p lang="en" data-language="en">The stock OpenPI π0.5 sampler completes prefix prefill before the Expert reuses layer-wise prefix KV during denoising. At corresponding layers, Expert attention needs the current layer’s prefix KV and the preceding Expert activation. We propose matching groups of contiguous layers. Once the VLM writes the first group’s KV for the current observation, the Expert can begin the first group of its first iteration while the VLM computes later groups. The second Expert group waits for its corresponding KV and the preceding Expert output. After the first full solver update, later iterations reuse the complete prefix KV in the original solver order. The checkpoint, observation, initial noise, and number of denoising iterations remain fixed. [<a class="citation" href="#ref-2">2</a>]</p>
+</div>
+<div id="kv-flow" class="block pair target-block flow" data-source="74" data-index="5.1  首轮去噪的数据依赖 / 5.1 Data Dependencies in the First Denoising Iteration">
+<p lang="zh-CN" data-language="zh">VLM 组 1 写 KV₁ → VLM 组 2 写 KV₂。首轮 Expert 组 1 读 KV₁ → 组 2 读 KV₂ → 求解更新</p>
+<p lang="en" data-language="en">VLM group 1 writes KV₁ → VLM group 2 writes KV₂. First Expert iteration reads KV₁ in group 1 → reads KV₂ in group 2 → solver update.</p>
+</div>
+<h3 id="joint-configuration" class="pair paper-heading target-block" data-source="75" data-index="5.2  分组、布局与图执行 / 5.2 Grouping, Layout, and Graph Execution">
+<span lang="zh-CN" data-language="zh">5.2  分组、布局与图执行</span>
+<span lang="en" data-language="en">5.2 Grouping, Layout, and Graph Execution</span>
+</h3>
+<div id="layout-kv" class="block pair target-block" data-source="76" data-index="5.2  分组、布局与图执行 / 5.2 Grouping, Layout, and Graph Execution">
+<p lang="zh-CN" data-language="zh">交接方案联合选择三项。层组分界决定首轮哪些计算可以提前。KV 布局决定生产者能否直接写入消费者的目标缓冲、是否需要重排，以及后续各轮读入的访存成本。图执行方式决定这些依赖如何编码，以及 launch、跨流同步和显存池开销。分别检查默认布局和消费者直用布局，并对照子图加设备事件与保留同一依赖的多流图。以 HLO 和设备轨迹确认重排是否落成实际拷贝。以计数器核实 L2 与 DRAM 访问。</p>
+<p lang="en" data-language="en">The handoff jointly selects three parameters. Group boundaries determine which first-iteration computations can advance. The KV layout determines whether the producer can write directly to the consumer’s buffer, whether a reorder is needed, and the memory cost of repeated reads. Graph execution determines how dependencies are expressed and affects launch, cross-stream synchronization, and memory-pool overhead. Compare the default layout with a layout the consumer reads directly, and compare subgraphs with device events against a multi-stream graph that retains the same dependencies. Use optimized HLO and device traces to check whether a reorder creates a copy, and counters to measure L2 and DRAM traffic.</p>
+</div>
+<div id="critical-path-kv" class="block pair target-block" data-source="77" data-index="5.2  分组、布局与图执行 / 5.2 Grouping, Layout, and Graph Execution">
+<p lang="zh-CN" data-language="zh">设 Rᵢ 为同一 GPU 时间轴上第 i 组 KV 真正可读的时刻，Fᵢ 为首轮 Expert 第 i 组的完成时刻，Aᵢ 为该组可运行至完成的时间。理想递推为 Fᵢ = max(Rᵢ, Fᵢ₋₁) + Aᵢ，F₀ 为首轮动作输入与条件的可用时刻。串行对照统一等最后一组 KV 就绪。实际比较把拆分开销、SM 与内存带宽争用计入完整请求完成时间。首轮重叠最多影响一次前缀至 Expert 的依赖，布局成本在后续各轮仍可能发生。若布局改变了最优分组，以交叉对照定位影响来自写入、读取还是执行图。</p>
+<p lang="en" data-language="en">Let Rᵢ be the time at which group i’s KV is readable on the GPU timeline, Fᵢ the completion time of the first Expert iteration’s group i, and Aᵢ its time from eligibility to completion. The ideal recurrence is Fᵢ = max(Rᵢ, Fᵢ₋₁) + Aᵢ, with F₀ given by the readiness of first-iteration action inputs and conditions. The serial control always waits for the final KV group. The measured comparison includes partitioning overhead and contention for SMs and memory bandwidth. First-iteration overlap affects one prefix-to-Expert dependency, while layout costs can recur throughout denoising. If changing the layout changes the best grouping, crossed controls locate the effect in writes, reads, or graph execution.</p>
+</div>
+<h3 id="rtc-in-method" class="pair paper-heading target-block" data-source="78" data-index="5.3  RTC 与设备缓冲生命周期 / 5.3 RTC and Device-Buffer Lifetimes">
+<span lang="zh-CN" data-language="zh">5.3  RTC 与设备缓冲生命周期</span>
+<span lang="en" data-language="en">5.3 RTC and Device-Buffer Lifetimes</span>
+</h3>
+<div id="rtc-vjp" class="block pair target-block" data-source="79" data-index="5.3  RTC 与设备缓冲生命周期 / 5.3 RTC and Device-Buffer Lifetimes">
+<p lang="zh-CN" data-language="zh">前缀 KV 以请求和层组绑定，写完后只读，最后一个 Expert 或 RTC 消费者完成后才回收。RTC 开启时，旧块参考、偏移、权重和延迟估计在发起时确定，并独立于当前观测的 KV。在原版推理时 RTC 中，向量–雅可比积对当前带噪动作样本求导。首轮可以尝试提前执行前向层组，完整引导与求解更新仍等待对应前向量和所需中间状态。验证逐请求切换不同观测、首轮速度场、引导项及最终动作误差。[<a class="citation" href="#ref-1">1</a>]</p>
+<p lang="en" data-language="en">Bind prefix KV to the request and layer group, keep it read-only after publication, and release it only after the final Expert or RTC consumer completes. With RTC enabled, the old-chunk reference, offset, weight, and delay estimate are set at launch and are separate from the current observation’s KV. Original inference-time RTC computes a vector–Jacobian product with respect to the noisy action sample. First-iteration forward groups can be advanced, while full guidance and the solver update still wait for the required forward outputs and intermediates. Verify successive requests with different observations, the first velocity field, the guidance term, and the final action error. [<a class="citation" href="#ref-1">1</a>]</p>
+</div>
+<h3 id="handoff-controls" class="pair paper-heading target-block" data-source="80" data-index="5.4  匹配对照与适用范围 / 5.4 Matched Controls and Scope">
+<span lang="zh-CN" data-language="zh">5.4  匹配对照与适用范围</span>
+<span lang="en" data-language="en">5.4 Matched Controls and Scope</span>
+</h3>
+<div id="related-delta" class="block pair target-block" data-source="81" data-index="5.4  匹配对照与适用范围 / 5.4 Matched Controls and Scope">
+<p lang="zh-CN" data-language="zh">FlashRT 已让 π0.5 的 context 和 action 两段图直接共享固定地址 KV。V-AEFusion 则用上一观测的 KV 启动部分早期去噪，再切换到当前观测的 KV。本文检验在整前缀共享缓冲的强基线上，同一观测按层组发布 KV 后还有多少可重叠的首轮计算，以及净收益受哪些布局和执行条件限制。[<a class="citation" href="#ref-14">14</a>–<a class="citation" href="#ref-15">15</a>]</p>
+<p lang="en" data-language="en">FlashRT uses fixed-address KV buffers shared by the π0.5 context and action graphs. V-AEFusion uses the previous observation’s KV for early denoising before switching to current KV. Against a strong full-prefix baseline with shared buffers, we test how much first-iteration computation remains available to overlap when KV from the same observation is published by layer group, and which layout and execution conditions bound the net benefit. [<a class="citation" href="#ref-14">14</a>–<a class="citation" href="#ref-15">15</a>]</p>
+</div>
+<div id="kill-test" class="block pair target-block" data-source="82" data-index="5.4  匹配对照与适用范围 / 5.4 Matched Controls and Scope">
+<p lang="zh-CN" data-language="zh">最小对照由优化整图、共享 KV 的分组串行、以及同分组同布局的流水组成。分组串行与流水仅改变 Expert 的等待边，分别等全部前缀或对应组 KV。先在 π0.5 做完整消融，再在 π0 与 SmolVLA 的 LIBERO 闭环中检验适用性。SmolVLA 按其交叉注意力和自注意力的实际依赖重建分组，分别在各模型内部保持 checkpoint、输入、采样和控制配置配对。若首轮启动变早但完整动作块就绪未提前，检查拆图、争用和重复访存，再决定是否继续联合调优。[<a class="citation" href="#ref-16">16</a>]</p>
+<p lang="en" data-language="en">The minimum comparison comprises the optimized full graph, grouped serial execution with shared KV, and a pipeline using the same grouping and layout. The two grouped variants change only the Expert’s wait dependency, from the full prefix to the corresponding KV group. Run the full ablation in π0.5, then check the scope of the mechanism in matched LIBERO closed-loop trials with π0 and SmolVLA. Reconstruct SmolVLA’s groups from its actual cross-attention and self-attention dependencies. Within each model, pair checkpoint, input, sampling, and control configurations. If an earlier first start leaves complete-chunk readiness unchanged, examine partitioning, interference, and repeated memory access before further joint tuning. [<a class="citation" href="#ref-16">16</a>]</p>
+</div></section>
+      <section class="paper-section" id="tracing" aria-labelledby="tracing-title">
+<h2 class="pair paper-heading" id="tracing-title" data-index="6  端到端 Trace 采集与分析 / 6 End-to-End Trace Collection and Analysis" data-source="83">
+<span lang="zh-CN" data-language="zh">6  端到端 Trace 采集与分析</span>
+<span lang="en" data-language="en">6 End-to-End Trace Collection and Analysis</span>
+</h2>
+      <h3 class="pair paper-heading target-block" id="measurement" data-index="6.1  仿真与真机配置 / 6.1 Simulation and Hardware Setup" data-source="84">
+<span lang="zh-CN" data-language="zh">6.1  仿真与真机配置</span>
+<span lang="en" data-language="en">6.1 Simulation and Hardware Setup</span>
+</h3>
+      <div class="block pair target-block" id="paragraph-58" data-index="6.1  仿真与真机配置 / 6.1 Simulation and Hardware Setup" data-source="85">
+<p lang="zh-CN" data-language="zh">先在 LIBERO 的共同任务子集复现 π0.5、π0 和 SmolVLA。用相同任务、初始状态与种子做配对，每个模型保留匹配的 checkpoint、动作含义和预测长度，并设置同一模型内的去噪预算、实际执行长度及控制时钟。先以同步示例检查动作接口，再接入独立推进的异步控制时槽。随后在 Piper 的叠纸盒任务使用匹配的 π0.5 checkpoint，复用事件定义，记录相机、驱动、实际控制频率、GPU、后端、精度与热身状态。[<a class="citation" href="#ref-2">2</a>–<a class="citation" href="#ref-3">3</a>, <a class="citation" href="#ref-16">16</a>–<a class="citation" href="#ref-17">17</a>]</p>
+<p lang="en" data-language="en">First reproduce π0.5, π0, and SmolVLA on a shared LIBERO task subset. Pair trials by task, initial state, and seed. Preserve each model’s compatible checkpoint, action semantics, and prediction horizon, and match its denoising budget, executed horizon, and control clock within the comparison. Use the synchronous example to check the action interface before adding independently paced asynchronous control slots. Then use a compatible π0.5 checkpoint for the Piper box-folding task, reuse the event definitions, and record the camera, driver, actual control rates, GPU, backend, precision, and warmup. [<a class="citation" href="#ref-2">2</a>–<a class="citation" href="#ref-3">3</a>, <a class="citation" href="#ref-16">16</a>–<a class="citation" href="#ref-17">17</a>]</p>
+</div>
+      <h3 class="pair paper-heading target-block" id="clocks" data-index="6.2  事件与时钟对齐 / 6.2 Event and Clock Alignment" data-source="86">
+<span lang="zh-CN" data-language="zh">6.2  事件与时钟对齐</span>
+<span lang="en" data-language="en">6.2 Event and Clock Alignment</span>
+</h3>
+      <div class="block pair target-block" id="paragraph-60" data-index="6.2  事件与时钟对齐 / 6.2 Event and Clock Alignment" data-source="87">
 <p lang="zh-CN" data-language="zh">以 episode、request、frame、chunk 和 command 标识关联事件，并记录每个事件的时间戳、时钟域和设备。以实际被请求消费的观测帧为输入起点，多相机分别记录采集时间。主机用单调时钟。GPU 采用事件时间测量逐阶段设备耗时，并和主机提交、结果取回分别记录。远端设备或相机时钟需要有偏移与误差估计，无法对齐的部分报告为同域间隔。</p>
 <p lang="en" data-language="en">Join events by episode, request, frame, chunk, and command identifiers. Log timestamps, clock domains, and devices. The input starts at the observation actually consumed by the request. Record each camera’s capture time separately. Use a monotonic host clock and GPU event timing for device intervals, with separate host submission and output retrieval timestamps. Estimate offsets and errors for remote or camera clocks. Report intervals within a clock domain when alignment is unavailable.</p>
 </div>
-      <div class="block pair target-block" id="paragraph-61" data-index="4.2  事件与时钟对齐 / 4.2 Event and Clock Alignment" data-source="61">
+      <div class="block pair target-block" id="paragraph-61" data-index="6.2  事件与时钟对齐 / 6.2 Event and Clock Alignment" data-source="88">
 <p lang="zh-CN" data-language="zh">首轮采集观测、请求、GPU 计算区间、结果回到主机、候选就绪、动作块接管和首条新指令下发。记录控制时槽、下发索引、剩余动作步数以及迟到、拒绝和失效原因。驱动反馈具备可关联标识和足够时间精度时，额外记录响应代理及其定义。通过关闭详细记录的短对照检查埋点开销，控制线程避免同步等待 GPU 或写文件。</p>
 <p lang="en" data-language="en">Collect the observation, request, GPU computation interval, host receipt, candidate readiness, chunk handoff, and first new command dispatch. Log the control slot, dispatched index, remaining steps, and reasons for lateness, rejection, or expiration. When driver feedback offers a matching identifier and sufficient timing precision, report a response proxy and its definition. Estimate tracing overhead with a short run that disables detailed logging. Keep synchronous GPU waits and file writes off the control thread.</p>
 </div>
-      <h3 class="pair paper-heading target-block" id="attribution" data-index="4.3  逐请求归因 / 4.3 Per-Request Attribution" data-source="62"><span lang="zh-CN" data-language="zh">4.3  逐请求归因</span>
-<span lang="en" data-language="en">4.3 Per-Request Attribution</span></h3>
-      <div class="block pair target-block" id="paragraph-63" data-index="4.3  逐请求归因 / 4.3 Per-Request Attribution" data-source="63">
+      <h3 class="pair paper-heading target-block" id="attribution" data-index="6.3  逐请求归因 / 6.3 Per-Request Attribution" data-source="89">
+<span lang="zh-CN" data-language="zh">6.3  逐请求归因</span>
+<span lang="en" data-language="en">6.3 Per-Request Attribution</span>
+</h3>
+      <div class="block pair target-block" id="paragraph-63" data-index="6.3  逐请求归因 / 6.3 Per-Request Attribution" data-source="90">
 <p lang="zh-CN" data-language="zh">以观测采集到首条新指令下发为主要延迟，按请求展开相机与预处理、计算、返回与校验、候选等待和低层发令，逐请求保留重叠关系。报告 P50、P95、各类事件样本数和丢失情况，样本量支撑时补充 P99。对长尾请求单独检查阶段分布、候选可用至接管的空档和跨过的控制时槽。将未接管和无有效动作的周期单列，避免成功接管样本掩盖失败。</p>
 <p lang="en" data-language="en">Use latency from observation capture to the first new command as the primary metric. Break down each request into camera and preprocessing, computation, output return and validation, candidate waiting, and low-level dispatch. Preserve overlap on each timeline. Report P50, P95, event counts and missing events, adding P99 when the sample size supports it. Inspect stage distributions, ready-to-handoff gaps, and crossed control slots for tail requests. Report requests that never take over and cycles without valid actions separately so successful handoffs do not hide failures.</p>
 </div>
-      <h3 class="pair paper-heading target-block" id="validation" data-index="4.4  基于 Trace 的优化与验证 / 4.4 Trace-Guided Optimization and Validation" data-source="64"><span lang="zh-CN" data-language="zh">4.4  基于 Trace 的优化与验证</span>
-<span lang="en" data-language="en">4.4 Trace-Guided Optimization and Validation</span></h3>
-      <div class="block pair target-block" id="paragraph-65" data-index="4.4  基于 Trace 的优化与验证 / 4.4 Trace-Guided Optimization and Validation" data-source="65">
-<p lang="zh-CN" data-language="zh">若 GPU 计算稳定出现在关键路径，先分解视觉编码、prefill 和去噪，再区分主机提交、算子执行和数据访问。若推理更新与旧块执行重叠不足，分别检查请求等待、传输和动作覆盖。若主要延迟发生在结果就绪之后，按相同指令与到达时序配对回放，检查候选等待、接管时槽和驱动提交。对单一环节的优化先做同配置对照，再验证 GPU 或运行时收益能否在真机闭环中缩短观测到实际下发的时延，并检查动作和任务表现。</p>
-<p lang="en" data-language="en">If GPU computation is consistently on the critical path, split it into visual encoding, prefill, and denoising, then distinguish host submission, operator execution, and data access. If inference updates overlap too little with previous-chunk execution, inspect request waiting, transfer, and action coverage. If most latency occurs after results become ready, replay the same commands and arrival timing to examine candidate waiting, handoff slots, and driver submission. Compare each optimization under a matched configuration, then test whether GPU or runtime gains shorten observation-to-dispatch latency on the physical robot and assess action and task performance.</p>
+      <h3 class="pair paper-heading target-block" id="validation" data-index="6.4  基于 Trace 的优化与验证 / 6.4 Trace-Guided Optimization and Validation" data-source="91">
+<span lang="zh-CN" data-language="zh">6.4  基于 Trace 的优化与验证</span>
+<span lang="en" data-language="en">6.4 Trace-Guided Optimization and Validation</span>
+</h3>
+      <div class="block pair target-block" id="paragraph-65" data-index="6.4  基于 Trace 的优化与验证 / 6.4 Trace-Guided Optimization and Validation" data-source="92">
+<p lang="zh-CN" data-language="zh">先用冻结输入回放完成第 5 节的三组关键路径对照，随后在 LIBERO 测试同一策略、初始状态和接管规则下的优化前后与 RTC 关／开。若模型耗时变短却未改变首条指令时刻，检查结果就绪是否位于同一接管边界之前、输入是否复用了旧帧，以及低层发令是否在等待下一槽。把仿真中保持动作语义且有净收益的候选带到 Piper，测实际曝光估计至首条 SDK 调用、更新间隔、动作连续性、控制空等和任务结果。</p>
+<p lang="en" data-language="en">First replay frozen inputs for the three critical-path comparisons in Section 5. Then compare baseline and optimized inference with RTC off and on in LIBERO, holding policy, initial states, and handoff rules fixed within each comparison. If model time falls while first dispatch stays fixed, check whether readiness is still before the same handoff boundary, whether the input reused an older frame, and whether low-level dispatch waited for a later slot. Transfer candidates with preserved action semantics and net gains in simulation to Piper. Measure estimated exposure to the first SDK call, update intervals, motion continuity, control stalls, and task outcomes.</p>
 </div>
       </section>
       <section class="paper-section" id="results" aria-labelledby="results-title">
-<h2 class="pair paper-heading" id="results-title" data-index="结果与讨论 / Results and Discussion" data-source="66"><span lang="zh-CN" data-language="zh">5  结果与讨论</span>
-<span lang="en" data-language="en">5 Results and Discussion</span></h2>
-      <div class="block pair target-block" id="paragraph-67" data-index="5  结果与讨论 / 5 Results and Discussion" data-source="67">
-<p lang="zh-CN" data-language="zh">目前处于测量设计阶段。首轮报告应给出设备与任务配置、事件关联完整性、逐请求时序，以及常态和长尾瓶颈。结果按实际部署配置界定适用范围。</p>
-<p lang="en" data-language="en">The study is at the measurement-design stage. The initial report should give device and task configurations, completeness of event linkage, per-request timing, and typical and tail bottlenecks. Interpret results within the measured deployment configurations.</p>
+<h2 class="pair paper-heading" id="results-title" data-index="7  前期观测与待验证结果 / 7 Preliminary Observations and Pending Validation" data-source="93">
+<span lang="zh-CN" data-language="zh">7  前期观测与待验证结果</span>
+<span lang="en" data-language="en">7 Preliminary Observations and Pending Validation</span>
+</h2>
+      <div class="block pair target-block" id="paragraph-67" data-index="7  前期观测与待验证结果 / 7 Preliminary Observations and Pending Validation" data-source="94">
+<p lang="zh-CN" data-language="zh">Piper 在 50% 固件速度的两轮历史诊断中，使用相同的 N10、K15、H50、D8、30 Hz 配置，RTC 关与开分别得到 29 和 32 个稳态有效接管。请求到客户端结果就绪的 P50 从 118.463 ms 增至 154.828 ms，就绪到接管的 P50 从 147.918 ms 降至 111.522 ms，最老曝光估计到首条 SDK 调用的 P50 为 320.353 ms 与 316.750 ms。结果就绪前实际下发旧动作分别为 4 步与 5 步，接管前均为 8 步。结果与固定接管边界吸收就绪时延变化的解释相符。[<a class="citation" href="#ref-17">17</a>]</p>
+<p lang="en" data-language="en">Two historical Piper diagnostic runs at 50% firmware speed used the same N10, K15, H50, D8, and 30 Hz configuration. RTC off and on yielded 29 and 32 valid steady-state handoffs, respectively. Median request-to-client-readiness latency increased from 118.463 to 154.828 ms, while median readiness-to-handoff latency decreased from 147.918 to 111.522 ms. The median from the oldest estimated exposure to the first SDK call was 320.353 and 316.750 ms. Four and five old actions were dispatched before the result was ready, respectively, and eight were dispatched before handoff in both runs. The observations are consistent with a fixed handoff boundary absorbing some of the change in readiness latency. [<a class="citation" href="#ref-17">17</a>]</p>
 </div>
-      <div class="block pair target-block" id="paragraph-68" data-index="5  结果与讨论 / 5 Results and Discussion" data-source="68">
-<p lang="zh-CN" data-language="zh">系统优化以实测关键路径为依据。报告优化环节的时延与开销，同时报告端到端时延、动作接管时槽和实际调用次数。动作指令回放用于隔离执行侧因素，任务有效性由真机闭环对照核验。</p>
-<p lang="en" data-language="en">System optimization follows the measured critical path. Report the latency and overhead of the optimized stage together with end-to-end latency, handoff slots, and the actual number of requests. Command replay isolates execution-side factors. Matched closed-loop trials on the physical robot assess task performance.</p>
+      <div class="block pair target-block" id="paragraph-68" data-index="7  前期观测与待验证结果 / 7 Preliminary Observations and Pending Validation" data-source="95">
+<p lang="zh-CN" data-language="zh">这些比较来自不同轮次的汇总，取帧时间和运行轨迹仍有差异，各段分位数分别计算。下一阶段需要逐请求记录校验、候选失效和控制时槽，检验专用 KV 交接优化能否提前完整动作块就绪并改变首条发令。第 5 节的方法尚无性能结果，LIBERO 多模型和 Piper 优化对照待完成。</p>
+<p lang="en" data-language="en">These summaries come from different runs with differences in frame capture and execution trajectories. Stage quantiles were calculated separately. The next stage will trace validation, candidate invalidation, and control slots per request to test whether the proposed KV handoff advances complete-chunk readiness and first dispatch. Section 5 has no performance measurements yet. The multi-model LIBERO comparisons and optimized Piper runs remain pending.</p>
 </div>
       </section>
       <section class="paper-section" id="references" aria-labelledby="references-title">
-<h2 class="pair paper-heading" id="references-title" data-index="参考文献 / References" data-source="69"><span lang="zh-CN" data-language="zh">参考文献</span>
+<h2 class="pair paper-heading" id="references-title" data-index="参考文献 / References" data-source="96"><span lang="zh-CN" data-language="zh">参考文献</span>
 <span lang="en" data-language="en">References</span></h2>
-      <div id="ref-1" class="block pair reference target-block" data-index="参考文献 / References" data-source="70">
+      <div id="ref-1" class="block pair reference target-block" data-index="参考文献 / References" data-source="97">
 <p lang="zh-CN" data-language="zh">[1] Black K, Galliker M Y, Levine S. Real-Time Execution of Action Chunking Flow Policies. NeurIPS, 2025.  <a href="https://arxiv.org/html/2506.07339" target="_blank" rel="noopener noreferrer">论文</a></p>
 <p lang="en" data-language="en">[1] Black K, Galliker M Y, Levine S. Real-Time Execution of Action Chunking Flow Policies. NeurIPS, 2025.  <a href="https://arxiv.org/html/2506.07339" target="_blank" rel="noopener noreferrer">Paper</a></p>
 </div>
-      <div id="ref-2" class="block pair reference target-block" data-index="参考文献 / References" data-source="71">
+      <div id="ref-2" class="block pair reference target-block" data-index="参考文献 / References" data-source="98">
 <p lang="zh-CN" data-language="zh">[2] Physical Intelligence. OpenPI. 模型配置、训练配置和 PyTorch 动作采样实现。  <a href="https://github.com/Physical-Intelligence/openpi/blob/main/src/openpi/models/pi0_config.py" target="_blank" rel="noopener noreferrer">模型配置</a>  <a href="https://github.com/Physical-Intelligence/openpi/blob/main/src/openpi/training/config.py" target="_blank" rel="noopener noreferrer">训练配置</a>  <a href="https://github.com/Physical-Intelligence/openpi/blob/main/src/openpi/models_pytorch/pi0_pytorch.py" target="_blank" rel="noopener noreferrer">PyTorch 采样代码</a></p>
 <p lang="en" data-language="en">[2] Physical Intelligence. OpenPI. Model and training configurations and the PyTorch action sampler.  <a href="https://github.com/Physical-Intelligence/openpi/blob/main/src/openpi/models/pi0_config.py" target="_blank" rel="noopener noreferrer">Model configuration</a> <a href="https://github.com/Physical-Intelligence/openpi/blob/main/src/openpi/training/config.py" target="_blank" rel="noopener noreferrer">Training configuration</a> <a href="https://github.com/Physical-Intelligence/openpi/blob/main/src/openpi/models_pytorch/pi0_pytorch.py" target="_blank" rel="noopener noreferrer">PyTorch sampler</a></p>
 </div>
-      <div id="ref-3" class="block pair reference target-block" data-index="参考文献 / References" data-source="72">
+      <div id="ref-3" class="block pair reference target-block" data-index="参考文献 / References" data-source="99">
 <p lang="zh-CN" data-language="zh">[3] Hugging Face. LeRobot. π0.5 配置和 RTC 实现。  <a href="https://github.com/huggingface/lerobot/blob/main/src/lerobot/policies/pi05/configuration_pi05.py" target="_blank" rel="noopener noreferrer">π0.5 配置</a>  <a href="https://github.com/huggingface/lerobot/blob/main/src/lerobot/policies/rtc/modeling_rtc.py" target="_blank" rel="noopener noreferrer">RTC 实现</a></p>
 <p lang="en" data-language="en">[3] Hugging Face. LeRobot. π0.5 configuration and RTC implementation.  <a href="https://github.com/huggingface/lerobot/blob/main/src/lerobot/policies/pi05/configuration_pi05.py" target="_blank" rel="noopener noreferrer">π0.5 configuration</a> <a href="https://github.com/huggingface/lerobot/blob/main/src/lerobot/policies/rtc/modeling_rtc.py" target="_blank" rel="noopener noreferrer">RTC implementation</a></p>
 </div>
-      <div id="ref-4" class="block pair reference target-block" data-index="参考文献 / References" data-source="73">
+      <div id="ref-4" class="block pair reference target-block" data-index="参考文献 / References" data-source="100">
 <p lang="zh-CN" data-language="zh">[4] GrahamZen. lerobot_piper. RTC 部署说明和异步频率配置。  <a href="https://github.com/GrahamZen/lerobot_piper#11-async-inference-insufficient-local-vram" target="_blank" rel="noopener noreferrer">部署说明</a>  <a href="https://github.com/GrahamZen/lerobot_piper/blob/main/src/lerobot/async_inference/constants.py" target="_blank" rel="noopener noreferrer">异步频率配置</a></p>
 <p lang="en" data-language="en">[4] GrahamZen. lerobot_piper. RTC deployment instructions and asynchronous timing configuration.  <a href="https://github.com/GrahamZen/lerobot_piper#11-async-inference-insufficient-local-vram" target="_blank" rel="noopener noreferrer">Deployment guide</a> <a href="https://github.com/GrahamZen/lerobot_piper/blob/main/src/lerobot/async_inference/constants.py" target="_blank" rel="noopener noreferrer">Asynchronous timing</a></p>
 </div>
-      <div id="ref-5" class="block pair reference target-block" data-index="参考文献 / References" data-source="74">
+      <div id="ref-5" class="block pair reference target-block" data-index="参考文献 / References" data-source="101">
 <p lang="zh-CN" data-language="zh">[5] AgileX Robotics. piper_sdk. 双臂控制命令、模式与单位。  <a href="https://github.com/agilexrobotics/piper_sdk/blob/master/asserts/double_piper.MD" target="_blank" rel="noopener noreferrer">SDK 文档</a></p>
 <p lang="en" data-language="en">[5] AgileX Robotics. piper_sdk. Dual-arm control commands, modes, and units.  <a href="https://github.com/agilexrobotics/piper_sdk/blob/master/asserts/double_piper.MD" target="_blank" rel="noopener noreferrer">SDK documentation</a></p>
 </div>
-      <div id="ref-6" class="block pair reference target-block" data-index="参考文献 / References" data-source="75">
+      <div id="ref-6" class="block pair reference target-block" data-index="参考文献 / References" data-source="102">
 <p lang="zh-CN" data-language="zh">[6] dexmal. realtime-vla. π0.5 Triton Benchmark Matrix。  <a href="https://github.com/dexmal/realtime-vla#benchmark-matrix" target="_blank" rel="noopener noreferrer">Benchmark Matrix</a></p>
 <p lang="en" data-language="en">[6] dexmal. realtime-vla. π0.5 Triton Benchmark Matrix.  <a href="https://github.com/dexmal/realtime-vla#benchmark-matrix" target="_blank" rel="noopener noreferrer">Benchmark Matrix</a></p>
 </div>
-      <div id="ref-7" class="block pair reference target-block" data-index="参考文献 / References" data-source="76">
+      <div id="ref-7" class="block pair reference target-block" data-index="参考文献 / References" data-source="103">
 <p lang="zh-CN" data-language="zh">[7] Wen Q, Xu B, Amro H, 等. VLALagBench: Understanding When and Why VLA Inference Latency Matters. arXiv:2611.03103v2, 2026.  <a href="https://arxiv.org/html/2611.03103v2" target="_blank" rel="noopener noreferrer">论文</a>  <a href="https://github.com/codestrongestx/vla-lag-bench" target="_blank" rel="noopener noreferrer">评估代码</a></p>
 <p lang="en" data-language="en">[7] Wen Q, Xu B, Amro H, et al. VLALagBench: Understanding When and Why VLA Inference Latency Matters. arXiv:2611.03103v2, 2026.  <a href="https://arxiv.org/html/2611.03103v2" target="_blank" rel="noopener noreferrer">Paper</a> <a href="https://github.com/codestrongestx/vla-lag-bench" target="_blank" rel="noopener noreferrer">Evaluation code</a></p>
 </div>
-      <div id="ref-8" class="block pair reference target-block" data-index="参考文献 / References" data-source="77">
+      <div id="ref-8" class="block pair reference target-block" data-index="参考文献 / References" data-source="104">
 <p lang="zh-CN" data-language="zh">[8] Zheng Z, Mao Z, Huang H, 等. ActECC: Action Chunk Temporal Harnessing for Edge-Cloud Collaborative VLA Inference System. arXiv:2603.07949v3, 2026.  <a href="https://arxiv.org/html/2603.07949v3" target="_blank" rel="noopener noreferrer">论文</a></p>
 <p lang="en" data-language="en">[8] Zheng Z, Mao Z, Huang H, et al. ActECC: Action Chunk Temporal Harnessing for Edge-Cloud Collaborative VLA Inference System. arXiv:2603.07949v3, 2026.  <a href="https://arxiv.org/html/2603.07949v3" target="_blank" rel="noopener noreferrer">Paper</a></p>
 </div>
-      <div id="ref-9" class="block pair reference target-block" data-index="参考文献 / References" data-source="78">
+      <div id="ref-9" class="block pair reference target-block" data-index="参考文献 / References" data-source="105">
 <p lang="zh-CN" data-language="zh">[9] X Square Robot Team. Scaling VLA Serving Under Robotic Execution Constraints. arXiv:2611.14969v1, 2026.  <a href="https://arxiv.org/html/2611.14969v1" target="_blank" rel="noopener noreferrer">论文</a></p>
 <p lang="en" data-language="en">[9] X Square Robot Team. Scaling VLA Serving Under Robotic Execution Constraints. arXiv:2611.14969v1, 2026.  <a href="https://arxiv.org/html/2611.14969v1" target="_blank" rel="noopener noreferrer">Paper</a></p>
 </div>
-      <div id="ref-10" class="block pair reference target-block" data-index="参考文献 / References" data-source="79">
+      <div id="ref-10" class="block pair reference target-block" data-index="参考文献 / References" data-source="106">
 <p lang="zh-CN" data-language="zh">[10] Ogunwoye F, Seyidov D, Gubernatorov K, Tsetserukou D. JitterVLA: A Replay Benchmark for Motion Quality in VLA-Driven Human-Robot Manipulation. arXiv:2610.13628, 2026.  <a href="https://arxiv.org/html/2610.13628" target="_blank" rel="noopener noreferrer">论文</a></p>
 <p lang="en" data-language="en">[10] Ogunwoye F, Seyidov D, Gubernatorov K, Tsetserukou D. JitterVLA: A Replay Benchmark for Motion Quality in VLA-Driven Human-Robot Manipulation. arXiv:2610.13628, 2026.  <a href="https://arxiv.org/html/2610.13628" target="_blank" rel="noopener noreferrer">Paper</a></p>
 </div>
-      <div id="ref-11" class="block pair reference target-block" data-index="参考文献 / References" data-source="80">
+      <div id="ref-11" class="block pair reference target-block" data-index="参考文献 / References" data-source="107">
 <p lang="zh-CN" data-language="zh">[11] Toward Real-Time VLAs: Stage-Aware Two-Step Flow Denoising and System-Level Evaluation. arXiv:2609.39822, 2026.  <a href="https://arxiv.org/abs/2609.39822" target="_blank" rel="noopener noreferrer">论文</a></p>
 <p lang="en" data-language="en">[11] Toward Real-Time VLAs: Stage-Aware Two-Step Flow Denoising and System-Level Evaluation. arXiv:2609.39822, 2026.  <a href="https://arxiv.org/abs/2609.39822" target="_blank" rel="noopener noreferrer">Paper</a></p>
 </div>
-      <div id="ref-12" class="block pair reference target-block" data-index="参考文献 / References" data-source="81">
+      <div id="ref-12" class="block pair reference target-block" data-index="参考文献 / References" data-source="108">
 <p lang="zh-CN" data-language="zh">[12] Where Is VLA Inference Time Spent? Bottlenecks and Optimization Interactions Across GPUs. arXiv:2611.06710, 2026.  <a href="https://arxiv.org/abs/2611.06710" target="_blank" rel="noopener noreferrer">论文</a></p>
 <p lang="en" data-language="en">[12] Where Is VLA Inference Time Spent? Bottlenecks and Optimization Interactions Across GPUs. arXiv:2611.06710, 2026.  <a href="https://arxiv.org/abs/2611.06710" target="_blank" rel="noopener noreferrer">Paper</a></p>
 </div>
-      <div id="ref-13" class="block pair reference target-block" data-index="参考文献 / References" data-source="82">
+      <div id="ref-13" class="block pair reference target-block" data-index="参考文献 / References" data-source="109">
 <p lang="zh-CN" data-language="zh">[13] Wu Y, Li H, Hou T, Chen L, Knoll A. React When You Need To: Event-Triggered Asynchronous Inference for VLA Policies. arXiv:2609.22587v1, 2026.  <a href="https://arxiv.org/abs/2609.22587" target="_blank" rel="noopener noreferrer">论文</a></p>
 <p lang="en" data-language="en">[13] Wu Y, Li H, Hou T, Chen L, Knoll A. React When You Need To: Event-Triggered Asynchronous Inference for VLA Policies. arXiv:2609.22587v1, 2026.  <a href="https://arxiv.org/abs/2609.22587" target="_blank" rel="noopener noreferrer">Paper</a></p>
+</div>
+      <div id="ref-14" class="block pair reference target-block" data-index="参考文献 / References" data-source="110">
+<p lang="zh-CN" data-language="zh">[14] Su L, Chen D, Li J, Guo K, Lv T. FlashRT-PAI: Fast Kernels Are Not Fast Pipelines for Physical AI. arXiv:2610.24349v2, 2026.  <a href="https://arxiv.org/html/2610.24349v2#S3.SS4" target="_blank" rel="noopener noreferrer">来源</a></p>
+<p lang="en" data-language="en">[14] Su L, Chen D, Li J, Guo K, Lv T. FlashRT-PAI: Fast Kernels Are Not Fast Pipelines for Physical AI. arXiv:2610.24349v2, 2026.  <a href="https://arxiv.org/html/2610.24349v2#S3.SS4" target="_blank" rel="noopener noreferrer">Source</a></p>
+</div>
+      <div id="ref-15" class="block pair reference target-block" data-index="参考文献 / References" data-source="111">
+<p lang="zh-CN" data-language="zh">[15] Zhou K, Chen Q, Peng D, Li Z, Li X, Gu J. Characterizing Vision-Language-Action Models across XPUs: Constraints and Acceleration for On-Robot Deployment. ICML, 2026.  <a href="https://proceedings.mlr.press/v306/zhou26e.html" target="_blank" rel="noopener noreferrer">来源</a></p>
+<p lang="en" data-language="en">[15] Zhou K, Chen Q, Peng D, Li Z, Li X, Gu J. Characterizing Vision-Language-Action Models across XPUs: Constraints and Acceleration for On-Robot Deployment. ICML, 2026.  <a href="https://proceedings.mlr.press/v306/zhou26e.html" target="_blank" rel="noopener noreferrer">Source</a></p>
+</div>
+      <div id="ref-16" class="block pair reference target-block" data-index="参考文献 / References" data-source="112">
+<p lang="zh-CN" data-language="zh">[16] Shukor M, Aubakirova D, Capuano F, et al. SmolVLA: A Vision-Language-Action Model for Affordable and Efficient Robotics. arXiv:2506.01844, 2025.  <a href="https://arxiv.org/html/2506.01844#S3.SS1" target="_blank" rel="noopener noreferrer">来源</a></p>
+<p lang="en" data-language="en">[16] Shukor M, Aubakirova D, Capuano F, et al. SmolVLA: A Vision-Language-Action Model for Affordable and Efficient Robotics. arXiv:2506.01844, 2025.  <a href="https://arxiv.org/html/2506.01844#S3.SS1" target="_blank" rel="noopener noreferrer">Source</a></p>
+</div>
+      <div id="ref-17" class="block pair reference target-block" data-index="参考文献 / References" data-source="113">
+<p lang="zh-CN" data-language="zh">[17] Embodied Profile. Piper 叠纸盒真机 Profile 及补测协议。  <a href="https://github.com/ppsdk/Embodied_Profile/blob/14d8c0b2c49b50cb58bc329d39e0c020823ec56b/docs/piper-profile-analysis.md" target="_blank" rel="noopener noreferrer">来源</a></p>
+<p lang="en" data-language="en">[17] Embodied Profile. Piper Box-Folding Profile and Follow-Up Measurement Protocol.  <a href="https://github.com/ppsdk/Embodied_Profile/blob/14d8c0b2c49b50cb58bc329d39e0c020823ec56b/docs/piper-profile-analysis.md" target="_blank" rel="noopener noreferrer">Source</a></p>
 </div>
       </section>
     </article>
