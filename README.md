@@ -12,4 +12,4 @@
 | [Piper 实测与补测协议](docs/piper-profile-analysis.md) | 叠纸盒实测分析、RTC 对照和 GPU 争用验证。 |
 | [VLA 推理加速与硬件文献整理](docs/vla-acceleration-literature.md) | 2026 年 7 月整理的 VLA 推理加速和 FPGA／ASIC 背景资料。 |
 
-先用 LIBERO 完成基线复现、仿真闭环 trace 和运行时对照，再在 Piper 真机验证观测、接管和首条新指令的时序。现有叠纸盒轮级统计用于真机验证设计。
+先用 π0.5、π0、SmolVLA 在 LIBERO 完成基线复现和仿真闭环对照，再用 π0.5 在 Piper 真机验证观测、接管和首条新指令的时序。现有叠纸盒轮级统计用于真机验证设计。

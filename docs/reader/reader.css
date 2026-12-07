@@ -223,6 +223,21 @@ body[data-mode="en"] .hero .title-en { color: #f7faf2; font-size: clamp(1.9rem, 
 .roadmap p { margin: .4rem 0 0; }
 .roadmap li p { font-size: .84rem; }
 .roadmap li p[lang="en"] { color: var(--muted); }
+.model-matrix { margin-top: .8rem; font-size: .84rem; }
+.model-matrix summary { color: var(--green); cursor: pointer; font-weight: 680; }
+.model-matrix summary span + span { margin-inline-start: .4rem; color: var(--muted); }
+.model-matrix dl { margin: .45rem 0 0; }
+.model-matrix dl > div {
+  display: grid;
+  grid-template-columns: minmax(8rem, 24%) minmax(0, 1fr);
+  gap: .5rem;
+  padding: .45rem .65rem;
+  border-bottom: 1px solid var(--line);
+}
+.model-matrix dt { font-weight: 700; }
+.model-matrix dd { margin: 0; }
+.model-matrix dd span { display: block; }
+.model-matrix dd span[lang="en"] { color: var(--muted); }
 .roadmap-sources { color: var(--muted); }
 .roadmap-sources a + a { margin-inline-start: .65rem; }
 
@@ -327,6 +342,7 @@ td span + span, th span + span { margin-top: .18rem; }
   .mode, .button { padding-inline: .49rem; }
   .toolbar kbd { display: none; }
   .roadmap ol, .pair { grid-template-columns: minmax(0, 1fr); row-gap: .4rem; }
+  .model-matrix dl > div { grid-template-columns: 1fr; gap: .2rem; }
   .hero { border-radius: 13px; }
   .language-labels { display: flex; gap: 1rem; }
   body[data-mode="both"] .block p[lang="en"] { color: #4d5b52; padding-inline-start: .65rem; border-inline-start: 1px solid var(--line); }

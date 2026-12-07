@@ -69,16 +69,33 @@
       <ol>
         <li>
           <h3><span lang="zh-CN" data-language="zh">LIBERO 仿真</span><span lang="en" data-language="en">LIBERO simulation</span></h3>
-          <p lang="zh-CN" data-language="zh">先复现 π0.5 LIBERO 基线，再在仿真中接入异步动作块交接。用同一初始状态做 RTC 关／开及优化对照，记录仿真控制时槽、GPU 时延、动作连续性与任务成功率。</p>
-          <p lang="en" data-language="en">Reproduce the π0.5 LIBERO baseline, then add asynchronous chunk handoff. Compare RTC off and on and compare runtime variants from matched initial states. Log simulated control slots, GPU latency, motion continuity, and task success.</p>
+          <p lang="zh-CN" data-language="zh">在 LIBERO 用 π0.5、π0 和 SmolVLA 做仿真。π0.5 做完整机制分析，π0 与 SmolVLA 分别做同系列和跨架构复核。以相同任务和初始状态配对测量 RTC、动作块接管和任务成功率。</p>
+          <p lang="en" data-language="en">Evaluate π0.5, π0, and SmolVLA in LIBERO. Analyze the mechanism in π0.5, then check it within the π family and across architectures. Pair trials on tasks and initial states to measure RTC, chunk handoff, and task success.</p>
         </li>
         <li>
           <h3><span lang="zh-CN" data-language="zh">Piper 真机</span><span lang="en" data-language="en">Piper hardware</span></h3>
-          <p lang="zh-CN" data-language="zh">将验证过的配置移到 Piper，采用与真机匹配的 checkpoint 和动作接口。沿用事件定义，测实际相机采集、动作块接管和首条新 SDK 指令。</p>
-          <p lang="en" data-language="en">Transfer the validated configuration to Piper using its compatible checkpoint and action interface. Keep the event definitions and measure actual camera capture, chunk handoff, and dispatch of the first new SDK command.</p>
+          <p lang="zh-CN" data-language="zh">将仿真筛选出的配置移到 Piper，使用与真机匹配的 π0.5 checkpoint 和动作接口。沿用事件定义，测实际相机采集、动作块接管和首条新 SDK 指令。</p>
+          <p lang="en" data-language="en">Transfer the configuration selected in simulation to Piper with its compatible π0.5 checkpoint and action interface. Keep the event definitions and measure camera capture, chunk handoff, and the first new SDK command.</p>
         </li>
       </ol>
-      <p class="roadmap-sources"><a href="https://github.com/Lifelong-Robot-Learning/LIBERO">LIBERO</a><a href="https://github.com/Physical-Intelligence/openpi/tree/main/examples/libero">OpenPI LIBERO example</a></p>
+      <details class="model-matrix">
+        <summary><span lang="zh-CN" data-language="zh">仿真模型与权重</span><span lang="en" data-language="en">Simulation models and weights</span></summary>
+        <dl>
+          <div>
+            <dt><a href="https://github.com/Physical-Intelligence/openpi/tree/main/examples/libero">π0.5 · OpenPI</a></dt>
+            <dd><span lang="zh-CN" data-language="zh">主实验。剖析 KV 交接、图执行与推理时 RTC。</span><span lang="en" data-language="en">Primary study. Profile KV handoff, graph execution, and inference-time RTC.</span></dd>
+          </div>
+          <div>
+            <dt><a href="https://huggingface.co/lerobot/pi0_libero_finetuned_v044">π0 · LIBERO</a></dt>
+            <dd><span lang="zh-CN" data-language="zh">同系列复核。验证等待边变化能否在 π0 上复现。</span><span lang="en" data-language="en">Within-family check. Test whether the changed wait dependency transfers to π0.</span></dd>
+          </div>
+          <div>
+            <dt><a href="https://huggingface.co/lerobot/smolvla_libero">SmolVLA · LIBERO</a></dt>
+            <dd><span lang="zh-CN" data-language="zh">跨架构验证。按其交叉注意力和自注意力的实际依赖划分交接。</span><span lang="en" data-language="en">Cross-architecture check. Derive the handoff from its cross-attention and self-attention dependencies.</span></dd>
+          </div>
+        </dl>
+      </details>
+      <p class="roadmap-sources"><a href="https://github.com/Lifelong-Robot-Learning/LIBERO">LIBERO</a><a href="https://huggingface.co/docs/lerobot/en/rtc">LeRobot RTC</a></p>
     </section>
 
     <article class="paper" id="manuscript" aria-label="中英对照论文正文 / Bilingual manuscript">

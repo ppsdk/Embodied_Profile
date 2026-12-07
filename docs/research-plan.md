@@ -2,13 +2,26 @@
 
 ## 当前研究问题
 
-论文主线是**单机器人纯 VLA 推理的体系结构与运行时协同优化**。先用 LIBERO 完成闭环仿真、逐请求 trace 与 GPU 剖析，再在 Piper 测量实际观测采集到首条使用新动作块的 SDK 指令下发。定位视觉编码、VLM／prefill、Action Expert 去噪、数据搬运、动作接管和低层发令之间的等待与重叠。每个平台各自固定其匹配的 π0.5 checkpoint 以隔离系统优化收益，后续可小规模微调。参考链路见[文档一](vla-deployment-reference.docx)与[中英对照论文阅读页](reader/index.html)第 3 节。
+论文主线是**单机器人纯 VLA 推理的体系结构与运行时协同优化**。先在 LIBERO 用 π0.5、π0 和 SmolVLA 完成闭环仿真、逐请求 trace 与 GPU 剖析，再用匹配的 π0.5 checkpoint 在 Piper 测量实际观测采集到首条使用新动作块的 SDK 指令下发。定位视觉编码、VLM／prefill、Action Expert 去噪、数据搬运、动作接管和低层发令之间的等待与重叠。每个模型在各自的对照组内固定 checkpoint 以隔离系统优化收益，后续可小规模微调。参考链路见[文档一](vla-deployment-reference.docx)与[中英对照论文阅读页](reader/index.html)第 3 节。
 
 ### 实验路线 · LIBERO 仿真 → Piper 真机
 
-1. **复现 LIBERO 基线。** 用 OpenPI 的 LIBERO 客户端和匹配的 π0.5 checkpoint，从一个任务子集及其可复用的初始化状态做配对。记录套件、任务、初始状态、种子、checkpoint、动作语义、预测长度与实际执行长度。官方示例在动作队列耗尽时同步调用推理，随后推进仿真，因此先用它核对任务与动作接口，再接入独立推进的异步控制时钟。[LIBERO 官方库](https://github.com/Lifelong-Robot-Learning/LIBERO) · [OpenPI LIBERO 客户端](https://github.com/Physical-Intelligence/openpi/blob/main/examples/libero/main.py)
-2. **在仿真中筛选机制。** 使用同一批初始状态和任务做 RTC 关／开与优化前／后的配对，记录候选就绪、接管、实际执行的旧动作步数、动作轨迹与任务成功。记录 GPU 实测墙钟与仿真控制 tick。若采用确定性的延迟回放，将实测或设定的服务时间映射到仿真控制时间并标明来源。同一仿真时钟下比较时槽变化，同一 GPU 时间轴上归因计算与数据搬运。
+1. **复现 LIBERO 基线。** 从 LIBERO-Spatial 和 LIBERO-Object 的小规模共同任务子集起步。用 OpenPI 的 LIBERO 客户端核对 π0.5 的任务与动作接口，并依次跑通表中的三个公开权重。OpenPI 示例在动作队列耗尽时同步调用推理，随后推进仿真。测延迟传导前，给三个模型接入同一套能独立推进的异步控制时钟。[LIBERO 官方库](https://github.com/Lifelong-Robot-Learning/LIBERO) · [OpenPI LIBERO 客户端](https://github.com/Physical-Intelligence/openpi/blob/main/examples/libero/main.py)
+2. **在仿真中筛选机制。** 在 π0.5 做完整时序归因和机制消融，在 π0 的小规模配对闭环中复核同系列迁移，在 SmolVLA 跑跨架构配对验证。记录候选就绪、接管、实际执行的旧动作步数、动作轨迹与任务成功。GPU 墙钟与仿真控制 tick 分别记录。若采用确定性的延迟回放，将实测或设定的服务时间映射到仿真控制时间并标明来源。同一仿真时钟下比较时槽变化，同一 GPU 时间轴上归因计算与数据搬运。
 3. **在 Piper 真机验证。** 将仿真筛选出的候选移植到与 Piper 匹配的 checkpoint、动作接口与实测控制频率。保留请求关联与接管事件定义，增加实际相机采集、驱动提交、首条新 SDK 指令和可关联反馈。仿真用于评估可控条件下的机制与动作质量，真机用于验证硬件时序和闭环收益。两平台分别报告各自优化前后的对照。
+
+#### LIBERO 模型与比较范围
+
+| 模型 | 公开权重与架构 | 回答的问题 |
+|---|---|---|
+| **π0.5** | [OpenPI pi05_libero](https://github.com/Physical-Intelligence/openpi/tree/main/examples/libero) 用作主分析。统一 LeRobot 后端的对照可用 [lerobot/pi05_libero_base](https://huggingface.co/lerobot/pi05_libero_base)，作为独立配置记录。 | 依次比较优化整图、两组串行和两组流水，并做推理时 RTC 关／开的配对。检验是否存在可提前的首轮 Expert 子段，以及收益能否传到接管。 |
+| **π0** | [lerobot/pi0_libero_finetuned_v044](https://huggingface.co/lerobot/pi0_libero_finetuned_v044)，PaliGemma 与流匹配 Expert。 | 同系列复核。使用同样的观测、动作时序和等待边对照，判断交接现象是否能在 π0 复现。用共同任务小子集做 RTC 与闭环对照。 |
+| **SmolVLA** | [lerobot/smolvla_libero](https://huggingface.co/lerobot/smolvla_libero)。Expert 交错使用交叉注意力与自注意力，实际层依赖从实现和运行配置提取。[论文 §3.1](https://arxiv.org/html/2506.01844#S3.SS1) · [LeRobot 实现](https://github.com/huggingface/lerobot/blob/main/src/lerobot/policies/smolvla/smolvlm_with_expert.py) | 跨架构验证。按其实际 KV 生产和消费关系重建交接边，比较其自身的串行与候选路径。若前缀就绪点或 GPU 争用使收益消失，保留该结果以说明机制的适用条件。 |
+| **OpenVLA-OFT（可选参照）** | [OpenVLA-OFT LIBERO-Spatial 权重](https://huggingface.co/moojink/openvla-7b-oft-finetuned-libero-spatial)。以作者的连续动作 L1 回归配置为准。[官方评估配置](https://github.com/moojink/openvla-oft) | 如需覆盖另一类动作头，报告其原生推理和闭环时延作为外部参照。它的推理路径没有本实验所用的流匹配去噪与原版 RTC 引导。 |
+
+每个模型的基线与优化组固定 checkpoint、后端、精度、去噪步数、控制时钟和动作契约，使用相同任务、初始状态和种子配对。预测长度和实际执行长度分别从运行配置记录。公开 OpenPI π0.5 LIBERO 配置预测 10 步，LeRobot 公开 π0.5 LIBERO 配置的预测长度是 50 步、默认执行 10 步。允许模型保留其原生配置，用各自基线的 P50／P95、实际接管和成功率变化汇报优化收益。[OpenPI π0.5 配置](https://github.com/Physical-Intelligence/openpi/blob/main/src/openpi/training/config.py) · [LeRobot π0.5 权重配置](https://huggingface.co/lerobot/pi05_libero_base/blob/main/config.json)
+
+RTC 对照优先复用 LeRobot 文档中的 **guided** 推理时 RTC；π0.5、π0、SmolVLA 都有公开支持路径。每个模型在固定的异步执行器中做关／开对照，固定采样预算并记录旧块剩余覆盖、预计延迟及实际裁剪步数。先锁定代码及权重 revision，验证各适配器能够加载权重、输出合法动作并使用指定 RTC 路径，再开始正式计时。[LeRobot RTC](https://huggingface.co/docs/lerobot/en/rtc)
 
 ## 待筛选的体系结构机制
 
@@ -65,7 +78,7 @@ Planner KV、语义条件缓存和层级 Agent 预取不属于当前论文主线
 
 *Layer-Ready KV Handoff for Flow-Matching VLA Inference*
 
-**研究问题。** 在单机器人、单 GPU、batch 1 的 π0.5 推理中，怎样联合选择前缀 KV 的交接粒度、物理布局和图执行方式，使同一观测产生的完整动作块更早就绪？主实验用冻结 checkpoint、相同观测、精度和采样步数，覆盖推理时 RTC 关与开。Piper 的叠纸盒任务提供可复用的真实闭环。机器人侧采用现有动作时间契约和接管规则，系统优化从端到端 trace 出发。
+**研究问题。** 在单机器人、单 GPU、batch 1 的流匹配 VLA 推理中，怎样联合选择前缀 KV 的交接粒度、物理布局和图执行方式，使同一观测产生的完整动作块更早就绪？以 π0.5 定位机制，用 π0 与 SmolVLA 在 LIBERO 检验适用范围。每个模型使用冻结 checkpoint、相同观测、精度和采样步数进行内部配对，覆盖推理时 RTC 关与开。Piper 的叠纸盒任务提供可复用的真实闭环。机器人侧采用现有动作时间契约和接管规则，系统优化从端到端 trace 出发。
 
 #### 1. 动机与现有证据
 
@@ -127,7 +140,7 @@ VLM 前缀       第 1 组计算并写 KV₁ ─────── 第 2 组计�
 
 | 顺序 | 怎么做 | 进入下一步的证据 |
 |---|---|---|
-| 0 · LIBERO trace | 用匹配的 π0.5 跑通基线，接入仿真异步控制时槽。记录观测与状态、前缀组就绪、首轮 Expert、RTC 调用、结果就绪、接管与仿真动作提交，并核对诊断插桩的开销。 | 确定可提前的前缀／Expert 子段，以及当前的同步、布局转换和片外流量证据。 |
+| 0 · LIBERO trace | 跑通 π0.5、π0、SmolVLA 的仿真基线，接入同一套异步控制时槽。先在 π0.5 完成主 trace，再核查另两个模型的实际 KV 消费点与 RTC 路径，并核对诊断插桩开销。 | 确定各模型可提前的前缀／Expert 子段，以及同步、布局转换和片外流量证据。 |
 | 1 · 可计算与正确性 | 先用同一 checkpoint 对照完整路径与两组串行，检查中间 KV、首轮向量场、RTC 引导及最终动作。联合首轮版本可用已有训练前向构造候选。 | 固定输入和噪声的动作与 RTC 输出达到预先定义的数值容差，且轮换两份输入没有读错版本。 |
 | 2 · 三组最小证伪 | 对照优化整图、固定共享布局的两组串行、同一分组与布局的两组流水。串行与流水按同一预算执行，仅改变 Expert 等待全部 KV 或对应组 KV 的依赖边。 | 配对回放里，流水的完整模型与动作块就绪收益可重复，并覆盖拆分开销。恢复全前缀等待时，收益应按预期回落。 |
 | 3 · 联合选择 | 固定分界时比较布局，固定布局时比较保持同一依赖的子图与多流图。再对有信号的配置做交叉对照，比较联合最优和独立最优拼接。 | 验证性能差异来自交接的可用时刻、设备流量或图执行，且能在留出回放复现。 |
@@ -141,7 +154,7 @@ VLM 前缀       第 1 组计算并写 KV₁ ─────── 第 2 组计�
 - **真机。** 端点固定为实际选中观测的采集时刻至首条使用新动作块的 SDK 指令下发。多相机逐路记录采集时刻及跨相机跨度，报告固定时间口径。分别记录请求至就绪、就绪至接管、接管至发令、推理期间和就绪后执行的旧动作步数，以及未接管请求及原因。按接管 tick 对齐检查接缝的关节增量、速度和夹爪指令。成功率以全体真机试次为分母。
 - **判定。** 如果首轮提前量被设备竞争或分组开销吞掉，保留串行对照，依据 trace 转向确有成本的重复 KV 读写或 RTC 引导路径。如果完整模型变快但固定时槽使首条指令时间不变，论文的已验证收益落在推理时延和接管余量。若串行共享缓冲已获得同样收益，则值在数据交接优化，分层流水降为对照。后续小规模微调仅用于单独验证真机适配。
 
-论文结构可以由文档一的异步控制与执行链路、仿真 trace、分层 KV 交接方法与对照、以及 Piper 真机验证组成。第一项交付是可定位的端到端 trace 与瓶颈结论，第二项取决于最小证伪实验。**当前状态为待验证的体系结构与运行时研究候选。** 最重要的未知量是目标 GPU 在保持原采样语义时，首轮可提前多少以及拆分和并发成本有多大。下一步先在 LIBERO 上核对 π0.5 基线、运行时 trace 和 RTC 路径，再用两组等待边做仿真对照。
+论文结构可以由文档一的异步控制与执行链路、LIBERO 多模型 trace、分层 KV 交接方法与对照、以及 Piper 真机验证组成。第一项交付是可定位的端到端 trace 与瓶颈结论，第二项取决于最小证伪实验。**当前状态为待验证的体系结构与运行时研究候选。** 最重要的未知量是目标 GPU 在保持原采样语义时，首轮可提前多少以及拆分和并发成本有多大。下一步先在 π0.5 上获取主 trace，并在同一个 LIBERO 任务子集核对 π0 和 SmolVLA 的动作接口与 RTC 路径，再用两组等待边做仿真对照。
 
 2026-12-07 检索记录。以同请求层级就绪、first denoising step、KV handoff 及依赖感知流水作定向检索，核查 PMLR 正式条目、作者正文、官方 GitHub 和 CUDA/JAX 文档。此前 Chrome 的 Google Scholar 查询超时，OpenAlex 关键词未得到有效记录，Crossref 取得相关题录，ACM DL 及 IEEE Xplore 使用域名检索补查，库内与引文链覆盖仍有限。本轮完成依赖演算和来源核查，目标 GPU 原型与真机对照仍待测。
 
