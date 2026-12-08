@@ -4,8 +4,8 @@
 
 | 文档 | 内容 |
 |---|---|
-| [中英对照论文阅读页](docs/reader/index.html) | 主稿中英对照、章节导航与全文搜索。可直接阅读[推理与执行节拍](docs/reader/index.html#cadence)和[分层 KV 交接方法](docs/reader/index.html#kv-handoff)。 |
-| [论文主稿](docs/manuscript.docx) | 参考部署、逐请求节拍模型、分层 KV 交接、LIBERO 与 Piper 验证设计。 |
+| [中英对照论文阅读页](docs/reader/index.html) | 主稿中英对照、章节导航与全文搜索。可直接阅读[推理与执行节拍](docs/reader/index.html#cadence)和[协同优化方法](docs/reader/index.html#kv-handoff)。 |
+| [论文主稿](docs/manuscript.docx) | 参考部署、逐请求节拍模型、流水与 KV 数据通路及图执行的协同设计、LIBERO 与 Piper 验证设计。 |
 | [文档一 VLA 部署推理系统梳理](docs/vla-deployment-reference.docx) | 完整参考部署链路、时序契约、动作缓存和 RTC 口径。Piper 为可选测量台架。 |
 | [研究计划与选题记录](docs/research-plan.md) | 首轮 trace 协议、ActECC 等系统参考、优化决策与前期选题记录。 |
 | [VLA 推理过程分析](docs/vla-inference-process-analysis.md) | 观测、视觉编码、prefill、去噪、RTC 和动作接管。 |
