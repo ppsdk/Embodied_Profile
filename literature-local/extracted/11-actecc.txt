@@ -1,0 +1,925 @@
+
+===== PDF PAGE 1 =====
+ActECC: Action Chunk Temporal Harnessing for
+Edge-Cloud Collaborative VLA Inference System
+Zihao Zheng1,∗, Zhihao Mao1,∗, Hui Huang2, Sicheng Tian3, Hangyu Cao1, Ziyun Zhang1, Chenyue Li1,
+Jiayu Chen1, Maoliang Li1, Hailong Zou1, Guojie Luo1, Xiang Chen1,†
+1 Peking University
+2 Beijing Jiaotong University
+3 Beijing Normal University
+∗Equal Contribution
+† Corresponding author: xiang.chen@pku.edu.cn
+Abstract—VLA models have emerged as the mainstream for
+embodied intelligence, which decouples reasoning and execution
+via action chunks. To enable real-time deployment of VLA models,
+existing studies investigate edge-cloud collaborative inference,
+which pose two challenges to the action chunk mechanism. (1)
+Edge-cloud collaboration complicates system latency components,
+hindering the determination of valid ranges for action chunks.
+(2) Latency fluctuations in cross-edge update links under edge-
+cloud scenarios make it difficult to schedule replanning requests.
+To address these, we analyze the key factors affecting action
+chunk usable ranges and replanning request timing, revealing
+phase dependence and edge-cloud latency constraints. Based on
+these insights, we propose ActECC, which enables Action Chunk
+Temporal Harnessing through kinematics-guided usable range
+assessment and delay-aware replanning scheduling. Experiments
+show that ActECC reduces per-action latency by up to 27.4%
+and cloud calls by up to 45.1%, while lowering average execution
+error compared with existing edge-cloud collaborative systems.
+I. INTRODUCTION
+Vision-language-action (VLA) models represent a dominant
+paradigm for embodied intelligence due to their strong perfor-
+mance [1]–[7]. As technology advances, VLA models employ
+action chunking to lower inference frequency by generating
+a sequence of consecutive actions in one forward pass for
+sequential execution [8]–[11]. Consequently, action chunking
+requires temporal coordination between the execution of the
+current action chunk and the generation of the next [12], [13].
+VLA incurs substantial computational overhead and hinders
+real-time deployment [14]–[17]. Therefore, edge-cloud collab-
+oration (ECC) serves as an effective deployment scheme for
+VLA, which offloads most parameters and computations to
+the cloud to accelerate action generation under constrained
+edge computing resources. Recent studies investigate remote
+guidance with onboard adaptation [18], intent- and network-
+aware partitioning [19], and fresh local visual observations [20].
+However, edge-cloud collaboration introduces two coupled
+temporal challenges for action-chunk execution. Challenge ①:
+The usable execution range of a chunk varies with robot motion,
+making fixed chunk lengths difficult to balance execution error
+and update overhead. Challenge ②: Variable computation and
+communication delays make it difficult to determine when to
+request the next chunk: early requests may waste resources
+by replacing still-usable actions, whereas late requests may
+leave execution gaps. Addressing these challenges requires
+coordinating action validity with the time needed to generate
+and deploy new actions.
+(a) Edge-Cloud Action Chunking
+Edge Inference
+Cloud
+Action Expert
+K/V Cache
+K/V Context
+Backbone
+State
+Image & Text
+Upload
+Download
+Edge 
+Execution
+Controller
+Executed
+To Replace
+a1
+a2
+a3
+a4
+New Plan
+...
+C1. Usable Range Assessment
+Free Motion
+Near Contact
+C2. Replanning Request Timing
+Remaining Plan
+Request
+Up
+Cloud
+Down
+Edge
+Usable Range
+Usable Boundary Range
+Remaining Plan
+Feedback
+Wait
+Change
+Ready
+Fig. 1.
+Edge-Cloud Deployments Posing Challenges on Action Chunking
+To address these challenges, we conduct two analyses of
+action-chunk execution in edge-cloud collaboration systems.
+Analysis ①: First, we examine how variable edge-cloud
+delays challenge fixed action-chunk usable ranges. We then
+investigate kinematic indicators, revealing their temporal-
+dependent relationship with usable ranges to guide adaptive
+determination. Analysis ②: Second, we examine how variable
+edge-cloud update times complicate replanning request timing.
+We then analyze pipeline parallelism, revealing its role in
+guiding request timing to reduce computation–execution gaps
+while preserving task accuracy.
+Based on the above analysis, we propose ActECC, an edge-
+cloud collaborative VLA inference framework for action chunk
+harnessing. The framework incorporates two core methods:
+Method ①: action-aware usable range determination, which
+uses local kinematic indicators to dynamically estimate action-
+chunk usable ranges; Method ②: network-aware replanning
+scheduling, which uses the remaining usable execution window
+and estimated end-to-end update latency to select the latest
+feasible replanning request time. Together, these mechanisms
+aim to reduce redundant cloud updates and pipeline bubbles
+while preserving task performance. Our contributions are below:
+• We explicitly analyze action-chunk execution in edge-cloud
+VLA systems, revealing the roles of kinematic indicators
+and pipeline parallelism.
+• We propose ActECC, an action chunk harnessing framework
+for VLA’s ECC deployment, through chunk usable range
+determination and chunk replanning scheduling.
+• We conduct detailed simulations and real-world evaluations
+to demonstrate the effectiveness and superiority of ActECC.
+arXiv:2603.07949v3  [cs.DC]  26 Oct 2026
+
+
+===== PDF PAGE 2 =====
+Too early
+Usable end: 450 ms
+Current
+New
+Latest feasible
+Too late
+High Error
+Low Error
+High Jitter
+Low Jitter
+0
+5
+10
+Error (mm)
+0
+60
+120
+Control Step
+250
+500
+750
+Latency (ms)
+0
+4
+Error (mm)
+0
+0.1
+Accel. (m/s²)
+0
+60
+120
+Control Step
+0
+0.03
+Speed (m/s)
+0
+30
+60
+Update Index
+0
+150
+300
+Time (ms)
+Network Burst
+(a)
+(b)
+(c)
+K=2
+K=6
+K=10
+Up
+VLM
+Down
+AE
+132 ms unused
+46 ms margin
+136 ms wait
+Update
+Action
+Acc. Cue
+Speed Cue
+Complementary kinematic cues
+Err Peaks
+Fig. 2. Action-Chunk Analysis: (a) Fixed-Range Trade-Offs; (b) Complementary Kinematic Cues; (c) Replanning Timing.
+II. BACKGROUND AND RELATED WORKS
+A. VLA Inference System and Action Chunk Mechanism
+VLA inference systems generate discrete action tokens
+autoregressively [21], as in OpenVLA [2], or continuous
+action chunks through flow-matching experts, as in π0.5 [4]
+and GR00T N1.5 [22]. To reduce inference frequency, action
+chunking [8], [9], [23], [24] generates action sequences and
+executes a prefix before replanning with updated observations.
+This amortizes inference costs across control steps; prediction
+and execution lengths can differ [25]–[27].
+B. Edge-Cloud Collaborative Inference System for VLA
+Edge-cloud VLA systems offload intensive computation to
+the cloud while retaining action execution at the edge [28].
+For instance, RoboECC [29] partitions VLA computation.
+AsyncVLA [18] combines remote guidance with local adap-
+tation, whereas CloudEdgeVLA [20] integrates fresh local
+observations. However, variable edge-cloud delays complicate
+temporal coordination of action-chunk execution, particularly
+usable range determination and replanning request timing.
+III. ANALYSIS
+A. Usable Range of Action Chunks under ECC Deployment
+To investigate the limitations of fixed action-chunk execution
+ranges in edge-cloud collaborative VLA inference systems,
+we vary the number of actions executed between updates
+and measure execution errors and edge-cloud update latency
+(Fig. 2 (a)). As the execution range increases, the average exe-
+cution error rises, whereas shorter ranges require more frequent
+updates. Meanwhile, execution errors vary considerably across
+control steps, and edge-cloud update latency exhibits noticeable
+fluctuations. These observations indicate that fixed execution
+ranges cannot consistently balance action accuracy and update
+overhead, making it difficult to determine appropriate usable
+ranges for action chunks under ECC deployment.
+To further investigate the factors affecting action-chunk
+usable ranges, we align execution errors with the robot’s
+velocity and acceleration over the same control steps (Fig. 2 (b)).
+We observe distinct motion patterns, with several error peaks
+occurring around periods of pronounced changes in velocity
+or acceleration. Although neither indicator alone determines
+execution error, their temporal variations provide local cues
+for assessing the usable range of action chunks. Therefore, we
+investigate cumulative local kinematic variations to dynamically
+estimate the remaining usable range under a calibrated task-
+specific deviation tolerance.
+Insight ①: Kinematic properties could help determine how
+long an action chunk remains usable.
+B. Chunk Replanning Request under ECC Deployment
+After determining the usable range of an action chunk,
+we further examine whether new actions can be generated
+before the current chunk expires. To this end, we profile the
+latency of each edge-cloud update stage, including uplink
+transmission, cloud inference, downlink transmission, and edge
+action generation (Fig. 2 (c)). We observe noticeable latency
+fluctuations across these stages, particularly occasional network
+delay spikes. Consequently, periodic replanning requests may
+fail to ensure timely action updates.
+To examine request timing, we compare early, timely, and late
+requests under the same usable execution window (Fig. 2 (c)).
+With valid updates installed upon arrival, early requests may
+prematurely replace usable actions, whereas late requests can
+create execution bubbles. In contrast, timely requests overlap
+updates with ongoing execution while preserving sufficient
+time for action handover.
+Based on these observations, we quantify pipeline parallelism
+as the fraction of update time covered by usable action
+execution. Insufficient parallelism may introduce execution
+gaps, whereas both early and timely requests can achieve
+full overlap. Therefore, maximizing parallelism alone cannot
+determine the appropriate request timing. Instead, replanning
+requests should be delayed as much as possible while ensuring
+timely action updates, thereby avoiding premature replacements
+and execution bubbles.
+Insight ②: The usable execution window and end-to-end
+update latency determine the latest feasible replanning request
+time with a calibrated safety margin.
+
+
+===== PDF PAGE 3 =====
+A. Edge-Cloud Execution
+Action chunk
+Control
+State
+Edge Action Expert
+Attention
+MLP
+Noise
+Download
+Cloud VLM Backbone
+Attention
+MLP
+K/V cache
+Tokenizer
+ViT + Proj.
+“Put the bowl
+on the plate”
+Upload
+Request
+from C
+B. Action-Aware Range
+C. Network-Aware Scheduling
+Recent Updates
+Update Time D
+I/O
+VLM
+Edge
+Late Request
+Link
+Cloud
+Edge
+Exec.
+VLM
+T
+Current Chunk
+Latest Feasible Request
+Link
+Cloud
+Edge
+Exec.
+Up
+VLM
+Dn
+Gen.
+T
+Current Chunk
+w
+New
+Latest request: w + D + m = T
+Buf.
+New
+Bubble
+Gen.
+Dn
+Up
+Remaining actions
+Cumulative motion
+Budget
+Already used
+1
+2
+3
+4
+5
+6
+Now
+Usable time T
+Velocity
+Acceleration
+Traj.
+Fig. 3. Overview of ActECC: (a) Edge-Cloud Execution; (b) Action-Aware Range Estimation; (c) Network-Aware Request Scheduling.
+IV. ActECC FRAMEWORK
+ActECC framework implements action chunk temporal har-
+nessing via two edge mechanisms: action-aware determination
+estimates the usable ranges of chunks, and network-aware
+scheduling selects the latest feasible replanning request time.
+A. Action-Aware Chunk Usable Ranges Determination
+We define the usable range as the longest remaining prefix
+whose end-effector deviation from a timely replanned reference
+trajectory stays within a chosen threshold. As illustrated in
+Fig. 3 (b), we estimate this range using cumulative motion
+derived from velocity and acceleration as a calibrated proxy
+for trajectory deviation. At each control step, we estimate the
+remaining usable execution length as shown in Eq. (1).
+bht =
+max
+h∈{0,...,Ht}
+
+Bt +
+h−1
+X
+j=0
+ ∥bvt,j∥∆+ λa∥bat,j∥∆2
+≤δ
+
+.
+(1)
+Here, Ht denotes the number of remaining actions, ∆the
+control period, and bvt,j, bat,j the predicted velocity and
+acceleration at future control step j. The coefficient λa
+weights the acceleration term. Bt tracks the kinematic variation
+accumulated from the observation for generating the current
+chunk, with δ as its empirical budget. We calibrate λa and
+δ on separate deferred-update records by matching estimated
+prefixes to the measured deviation boundaries.
+During execution, local feedback updates the accumulated
+contribution of executed actions, while the remaining actions
+provide estimates for future steps. The budget is therefore
+progressively consumed from a fixed reference observation
+and is not reset at each control step. This also accounts
+for actions executed during chunk generation, maintaining
+a consistent reference as execution advances. We retain the
+longest prefix satisfying the budget and obtain the remaining
+usable time as bTt = bht∆. If the budget is exhausted, the
+remaining usable range is set to zero. Thus, action-aware
+determination translates local kinematic indicators into a
+dynamic usable range, providing the execution window for
+subsequent replanning.
+B. Network-Aware Chunk Replanning Scheduling
+Based on the above insight, we adopt pipeline parallelism
+to schedule replanning requests for VLA inference in ECC
+deployment. The usable range specifies the remaining execution
+window, while the update pipeline governs the availability
+timing of new actions. We thereby estimate the total update
+duration bDt along the dependency path, covering data transfer,
+cloud computation, and edge generation and deployment. The
+edge node quantifies this duration from request issuance to ac-
+tion readiness via a unified monotonic clock. Stage profiles are
+refreshed with recent measurements, where newer observations
+receive higher weights to capture runtime variations.
+We quantify pipeline parallelism as the fraction of update
+time covered by usable action execution for each candidate
+request. As illustrated in Fig. 3 (c), late requests may create
+execution bubbles, while timely requests enable full overlap
+between computation and execution. Therefore, we select
+the latest feasible request to utilize the current chunk while
+retaining a time buffer, as shown in Eq. (2).
+w⋆
+t = max
+w∈Wt
+n
+w : w + bDt + mt ≤bTt
+o
+.
+(2)
+Here, w denotes the scheduled waiting time, and Wt contains
+admissible request positions. The safety buffer mt ≥0
+accounts for usable-time overestimation and update-duration
+underestimation. It is calibrated using an upper empirical
+quantile of their combined estimation errors from independent
+execution records and completed updates.
+At each control step, updated bTt and bDt adjust request timing,
+advancing replanning as the usable range shrinks or update
+latency grows. A single in-flight update overlaps execution;
+Upon arrival, valid updates replace the uncommitted suffix after
+timestamp alignment, without waiting for the current chunk
+to expire; committed actions are preserved and stale actions
+discarded. If no feasible request time exists, replanning starts
+immediately, followed by waiting or recovery upon usable
+range expiration. Thus, network-aware scheduling maintains
+computation–execution overlap.
+
+
+===== PDF PAGE 4 =====
+TABLE I
+EVALUATION RESULTS ON LIBERO BENCHMARK WITH π0.5
+HW
+Method
+Err. (mm)
+System Metrics
+Spatial
+Object
+Goal
+Long
+Lat.
+Calls
+Load
+Orin
+Edge-Only
+73.6
+76.2
+68.9
+87.4
+612.40
+0.00
+7.645
+Cloud-Only
+63.1
+65.7
+58.3
+75.1
+179.74
+22.01
+0.000
+Fixed ECC
+66.4
+70.1
+62.2
+80.9
+473.60
+21.41
+1.654
+ActECC
+61.7
+64.8
+56.9
+74.2
+384.80
+12.32
+1.654
+Thor
+Edge-Only
+64.2
+66.5
+59.8
+76.4
+295.56
+0.00
+7.645
+Cloud-Only
+63.1
+65.7
+58.3
+75.1
+179.74
+22.01
+0.000
+Fixed ECC
+63.8
+65.9
+58.7
+75.6
+240.02
+21.41
+1.654
+ActECC
+59.4
+61.9
+54.4
+69.8
+186.28
+11.76
+1.654
+V. EXPERIMENTS
+A. Setup
+We evaluate ActECC on π0.5 [4] and GR00T N1.5 [22]
+across the LIBERO benchmark [30] (Spatial, Object, Goal,
+and Long suites). Baselines include edge-only, cloud-only, and
+fixed-length edge–cloud execution. We use Jetson AGX Orin
+and Thor as edge devices, paired with a cloud NVIDIA A100
+GPU. We use execution error (Err., mm) against aligned human-
+expert demonstration trajectories rather than success rate (SR)
+to capture fine-grained execution deviations. We also report
+amortized per-action latency (Lat., ms), the number of cloud
+calls per episode (Calls), and peak edge GPU memory usage
+(Load, GB). The total runtime overhead includes both data
+preparation and runtime orchestration.
+B. Evaluation Results
+Simulation Results. Tabs. I and II report the execution
+accuracy and system performance of ActECC across VLA
+models and hardware platforms. The results show that ActECC
+achieves the lowest execution error across all four LIBERO
+suites. Compared with Fixed ECC, ActECC reduces average
+error by 7.9% and 7.0% on Orin and Thor with π0.5, and
+by 7.7% and 6.5% with GR00T N1.5, respectively. Moreover,
+ActECC reduces edge GPU memory usage by 69.8–78.4%
+compared with Edge-Only and per-action latency by 18.8–
+27.4% compared with Fixed ECC. These results show that
+ActECC improves execution accuracy while reducing cloud
+calls by 31.3–45.1% relative to Fixed ECC.
+Real-World Evaluations. We further evaluate ActECC with
+π0.5 on an Agilex Piper-X arm. Fig. 4 shows edge–cloud
+interactions between successive states of an orange-placement
+and lid-closing task. Each update combines cloud backbone
+computation with edge-side action generation. ActECC esti-
+mates the longest usable range and schedules timely replanning,
+maintaining low error while reducing cloud computation.
+TABLE II
+EVALUATION RESULTS ON LIBERO BENCHMARK WITH GR00T N1.5
+HW
+Method
+Err. (mm)
+System Metrics
+Spatial
+Object
+Goal
+Long
+Lat.
+Calls
+Load
+Orin
+Edge-Only
+103.7
+108.2
+96.8
+122.3
+307.64
+0.00
+6.945
+Cloud-Only
+92.4
+96.1
+84.7
+106.8
+137.11
+32.69
+0.000
+Fixed ECC
+93.8
+99.1
+87.6
+113.5
+235.44
+31.80
+2.100
+ActECC
+87.4
+91.3
+80.2
+104.8
+170.97
+21.21
+2.100
+Thor
+Edge-Only
+90.5
+94.3
+84.2
+107.1
+196.50
+0.00
+6.945
+Cloud-Only
+92.4
+96.1
+84.7
+106.8
+137.11
+32.69
+0.000
+Fixed ECC
+89.7
+93.2
+82.9
+105.8
+190.03
+31.80
+2.100
+ActECC
+84.1
+87.7
+77.0
+98.5
+142.27
+21.86
+2.100
+TABLE III
+ABLATION STUDY ABOUT THE ActECC FRAMEWORK
+Mechanisms
+Task and System Performance
+Range
+Request
+Err. (mm)
+Lat.
+Calls
+Load
+✗
+✗
+66.0
+280.02
+21.41
+1.654
+✓
+✗
+63.6
+210.87
+18.72
+1.654
+✗
+✓
+64.8
+225.28
+17.54
+1.654
+✓
+✓
+61.4
+184.47
+11.76
+1.654
+TABLE IV
+RUNTIME OVERHEAD OF ActECC
+Hardware
+Range
+Schedule
+Total
+Edge-Side
+Orin
+242.72 (0.49%)
+32.19 (0.06%)
+310.19 (0.62%)
+Thor
+90.05 (0.18%)
+13.77 (0.03%)
+106.82 (0.21%)
+Cloud-Side
+A100 Host
+98.27 (0.20%)
+12.41 (0.02%)
+122.62 (0.25%)
+C. Discussion
+Ablation Study. Tab. III evaluates the two mechanisms of
+ActECC using separate runs with π0.5 on Jetson AGX Thor.
+Range determination alone reduces execution error by 3.6% and
+cloud calls by 12.6%, while request scheduling alone reduces
+error by 1.8%. Combining both reduces execution error by
+7.0% to 61.4 mm and cloud calls by 45.1% relative to the
+baseline. These results highlight their complementary roles in
+execution accuracy and update coordination.
+Runtime Overhead. Tab. IV reports the runtime overhead
+across hardware platforms. The total overhead is 310.19 µs
+on Orin, 106.82 µs on Thor, and 122.62 µs on the A100
+Host. Range determination dominates the computation, while
+scheduling incurs only 13.77–32.19 µs on edge devices. Sub-
+millisecond overhead enables lightweight runtime deployment.
+VI. CONCLUSION
+We propose ActECC to coordinate action-chunk execution
+and replanning in edge-cloud VLA systems. By adapting usable
+ranges and request timing, ActECC reduces execution error
+with low runtime overhead.
+…
+…
+…
+…
+…
+…
+Edge Cloud
+Usable Range
+New
+UR
+New
+UR
+6.0GB
+1.6GB
+Up
+VLM
+Dn
+Gen.
+Buf.
+Gen.
+Buf.
+Up
+VLM
+Dn
+Estimate the Longest Usable Range
+with Low Error
+Timely Replanning
+to Reduce Error
+…
+…
+Few Calls
+Less Cloud Work
+Fig. 4. A Case of Real-World Edge-Cloud VLA Execution with ActECC (Task: Place an Orange in a Box and Close the Box).
+
+
+===== PDF PAGE 5 =====
+REFERENCES
+[1] X. Li, M. Liu, H. Zhang, C. Yu, J. Xu, H. Wu, C. Cheang, Y. Jing,
+W. Zhang, H. Liu, H. Li, and T. Kong, “Vision-language foundation
+models as effective robot imitators,” arXiv preprint arXiv:2311.01378,
+2023. [Online]. Available: https://arxiv.org/abs/2311.01378
+[2] M. J. Kim, K. Pertsch, S. Karamcheti, T. Xiao, A. Balakrishna, S. Nair,
+R. Rafailov, E. P. Foster, P. R. Sanketi, Q. Vuong, T. Kollar, B. Burchfiel,
+R. Tedrake, D. Sadigh, S. Levine, P. Liang, and C. Finn, “OpenVLA:
+An Open-Source Vision-Language-Action Model,” in Proceedings of
+The 8th Conference on Robot Learning, vol. 270, 2025, pp. 2679–2713.
+[Online]. Available: https://proceedings.mlr.press/v270/kim25c.html
+[3] K. Black, N. Brown, D. Driess, A. Esmail, M. Equi, C. Finn, N. Fusai,
+L. Groom, K. Hausman, B. Ichter, S. Jakubczak, T. Jones, L. Ke,
+S. Levine, A. Li-Bell, M. Mothukuri, S. Nair, K. Pertsch, L. X.
+Shi, J. Tanner, Q. Vuong, A. Walling, H. Wang, and U. Zhilinsky,
+“π0: A Vision-Language-Action Flow Model for General Robot
+Control,” arXiv preprint arXiv:2410.24164, 2024. [Online]. Available:
+https://arxiv.org/abs/2410.24164
+[4] Physical Intelligence, K. Black, N. Brown, J. Darpinian, K. Dhabalia,
+D. Driess, A. Esmail, M. Equi, C. Finn, N. Fusai, M. Y. Galliker,
+D. Ghosh, L. Groom, K. Hausman, B. Ichter, S. Jakubczak, T. Jones,
+L. Ke, D. LeBlanc, S. Levine, A. Li-Bell, M. Mothukuri, S. Nair,
+K. Pertsch, A. Z. Ren, L. X. Shi, L. Smith, J. T. Springenberg,
+K. Stachowicz, J. Tanner, Q. Vuong, H. Walke, A. Walling, H. Wang,
+L. Yu, and U. Zhilinsky, “π0.5: A vision-language-action model with
+open-world generalization,” arXiv preprint arXiv:2504.16054, 2025.
+[Online]. Available: https://arxiv.org/abs/2504.16054
+[5] Octo Model Team, D. Ghosh, H. Walke, K. Pertsch, K. Black,
+O. Mees, S. Dasari, J. Hejna, T. Kreiman, C. Xu, J. Luo, Y. L.
+Tan, L. Y. Chen, P. Sanketi, Q. Vuong, T. Xiao, D. Sadigh,
+C. Finn, and S. Levine, “Octo: An Open-Source Generalist Robot
+Policy,” arXiv preprint arXiv:2405.12213, 2024. [Online]. Available:
+https://arxiv.org/abs/2405.12213
+[6] S. Liu, L. Wu, B. Li, H. Tan, H. Chen, Z. Wang, K. Xu, H. Su,
+and J. Zhu, “RDT-1B: A diffusion foundation model for bimanual
+manipulation,”
+arXiv
+preprint
+arXiv:2410.07864,
+2024.
+[Online].
+Available: https://arxiv.org/abs/2410.07864
+[7] J. Wen, Y. Zhu, J. Li, M. Zhu, K. Wu, Z. Xu, N. Liu, R. Cheng, C. Shen,
+Y. Peng, F. Feng, and J. Tang, “Tinyvla: Towards fast, data-efficient
+vision-language-action models for robotic manipulation,” 2025. [Online].
+Available: https://arxiv.org/abs/2409.12514
+[8] T.
+Z.
+Zhao,
+V.
+Kumar,
+S.
+Levine,
+and
+C.
+Finn,
+“Learning
+Fine-Grained Bimanual Manipulation with Low-Cost Hardware,” in
+Proceedings of Robotics: Science and Systems, 2023. [Online]. Available:
+https://roboticsproceedings.org/rss19/p016.html
+[9] C. Chi, S. Feng, Y. Du, Z. Xu, E. Cousineau, B. Burchfiel, and S. Song,
+“Diffusion Policy: Visuomotor Policy Learning via Action Diffusion,” in
+Proceedings of Robotics: Science and Systems, 2023. [Online]. Available:
+https://roboticsproceedings.org/rss19/p026.html
+[10] K. Black, M. Galliker, and S. Levine, “Real-time execution of action
+chunking flow policies,” in Advances in Neural Information Processing
+Systems, vol. 38, 2025, pp. 33 383–33 407. [Online]. Available:
+https://arxiv.org/abs/2506.07339
+[11] M. J. Kim, C. Finn, and P. Liang, “Fine-tuning vision-language-action
+models: Optimizing speed and success,” 2025. [Online]. Available:
+https://arxiv.org/abs/2502.19645
+[12] M. Shukor, D. Aubakirova, F. Capuano, P. Kooijmans, S. Palma,
+A. Zouitine, M. Aractingi, C. Pascal, M. Russi, A. Marafioti,
+S.
+Alibert,
+M.
+Cord,
+T.
+Wolf,
+and
+R.
+Cadene,
+“SmolVLA:
+A
+Vision-Language-Action
+Model
+for
+Affordable
+and
+Efficient
+Robotics,” arXiv preprint arXiv:2506.01844, 2025. [Online]. Available:
+https://arxiv.org/abs/2506.01844
+[13] Y. Liu, P. Sun, X. Chao, Z. Yang, Y. Xie, L. Zhang, S. Li, C. Tang,
+F. Chen, X.-P. Zhang, and W. Ding, “CheckVLA: Execution-time
+verification with action-conditioned world model for long-horizon
+mobile manipulation,” arXiv preprint arXiv:2607.26789, 2026. [Online].
+Available: https://arxiv.org/abs/2607.26789
+[14] Y. Li, Y. Meng, Z. Sun, K. Ji, C. Tang, J. Fan, X. Ma, S. Xia, Z. Wang,
+and W. Zhu, “SP-VLA: A joint model scheduling and token pruning
+approach for VLA model acceleration,” arXiv preprint arXiv:2506.12723,
+2025. [Online]. Available: https://arxiv.org/abs/2506.12723v3
+[15] H. Wang, J. Xu, Y. Xiang, J. Pan, Y. Zhou, Y.-L. Li, and G. Dai,
+“SpecPrune-VLA: Accelerating Vision-Language-Action Models via
+Action-Aware Self-Speculative Pruning,” in Proceedings of the 43rd
+International Conference on Machine Learning, vol. 306, 2026, pp.
+131 532–131 552. [Online]. Available: https://proceedings.mlr.press/v306/
+wang26jj.html
+[16] Z. Zheng, Z. Mao, M. Li, J. Chen, X. Sun, Z. Zhang, D. Cao, H. Mei,
+and X. Chen, “KERV: Kinematic-Rectified Speculative Decoding for
+Embodied VLA Models,” arXiv preprint arXiv:2603.01581, 2026.
+[Online]. Available: https://arxiv.org/abs/2603.01581
+[17] Z. Zheng, H. Cao, C. Tao, Z. Mao, L. Zhang, M. Li, J. Chen, H. Zou,
+X. Liu, D. Cao, H. Mei, and X. Chen, “Dyq-vla: Temporal-dynamic-
+aware quantization for embodied vision-language-action models,” 2026.
+[Online]. Available: https://arxiv.org/abs/2603.07904
+[18] N. Hirose, C. Glossop, D. Shah, and S. Levine, “AsyncVLA:
+An Asynchronous VLA for Fast and Robust Navigation on the
+Edge,” arXiv preprint arXiv:2602.13476, 2026. [Online]. Available:
+https://arxiv.org/abs/2602.13476
+[19] R. Bhattacharjya, S.-Y. Wu, H. Oh, C. Nam, S. Koo, M. Imani,
+E. Bozorgzadeh, and N. Dutt, “AVERY: Intent-Driven Adaptive VLM
+Split Computing via Embodied Self-Awareness for Efficient Disaster
+Response Systems,” arXiv preprint arXiv:2511.18151, 2025. [Online].
+Available: https://arxiv.org/abs/2511.18151
+[20] D. Peng, F. Ma, B. Wang, S. Wang, and J. Ma, “Latency-tolerant
+cloud-edge collaborative vision-language-action models via emergent
+representational specialization,” arXiv preprint arXiv:2608.00569, 2026.
+[Online]. Available: https://arxiv.org/abs/2608.00569
+[21] K. Pertsch, K. Stachowicz, B. Ichter, D. Driess, S. Nair, Q. Vuong,
+O. Mees, C. Finn, and S. Levine, “Fast: Efficient action tokenization
+for vision-language-action models,” 2025. [Online]. Available: https:
+//arxiv.org/abs/2501.09747
+[22] NVIDIA, J. Bjorck, N. C. Fernando Casta˜neda, X. Da, R. Ding, L. J.
+Fan, Y. Fang, D. Fox, F. Hu, S. Huang, J. Jang, Z. Jiang, J. Kautz,
+K. Kundalia, L. Lao, Z. Li, Z. Lin, K. Lin, G. Liu, E. Llontop, L. Magne,
+A. Mandlekar, A. Narayan, S. Nasiriany, S. Reed, Y. L. Tan, G. Wang,
+Z. Wang, J. Wang, Q. Wang, J. Xiang, Y. Xie, Y. Xu, Z. Xu, S. Ye,
+Z. Yu, A. Zhang, H. Zhang, Y. Zhao, R. Zheng, and Y. Zhu, “GR00T
+N1: An open foundation model for generalist humanoid robots,” in ArXiv
+Preprint, March 2025.
+[23] Y. Liang, X. Wang, K. Wang, S. Wang, X. Peng, H. Chen,
+D. K. H. Chua, and P. Vadakkepat, “Adaptive action chunking at
+inference-time for vision-language-action models,” 2026. [Online].
+Available: https://arxiv.org/abs/2604.04161
+[24] Y.
+Pan,
+M.
+Pan,
+Q.
+Lu,
+J.
+Huang,
+M.
+Zhang,
+S.
+Huang,
+X. Li, J. Zhang, Y. Shen, X. Zhang, and W. Zhang, “VLA-
+Corrector: Lightweight detect-and-correct inference for adaptive action
+horizon,” arXiv preprint arXiv:2607.01804, 2026. [Online]. Available:
+https://arxiv.org/abs/2607.01804
+[25] D. Jing, G. Wang, J. Liu, W. Tang, Z. Sun, Y. Yao, Z. Wei, Y. Liu, Z. Lu,
+and M. Ding, “Mixture of horizons in action chunking,” in Proceedings of
+the 43rd International Conference on Machine Learning, ser. Proceedings
+of Machine Learning Research, vol. 306, 2026, pp. 54 350–54 370.
+[Online]. Available: https://proceedings.mlr.press/v306/jing26f.html
+[26] H. Wang, G. Zhang, Y. Yan, R. R. Kompella, and G. Liu, “Vla knows its
+limits: Adaptive execution horizons for robot policies,” 2026. [Online].
+Available: https://arxiv.org/abs/2602.21445
+[27] J. Nie, J. Li, C. Liu, J. Lao, J. Zhang, T. Zhang, L. Lin, and S. Huang,
+“PACE: Phase-aware chunk execution for robot policies with action
+chunking,” arXiv preprint arXiv:2606.00537, 2026. [Online]. Available:
+https://arxiv.org/abs/2606.00537
+[28] A. Zhou, B. Dai, L. Yu, X. Liu, Z. Hao, L. Long, C. Hu,
+and J. Yang, “EcoVLA: Energy-efficient device-edge co-inference
+for vision-language-action models under real-time constraints,” arXiv
+preprint arXiv:2608.15502, 2026. [Online]. Available: https://arxiv.org/
+abs/2608.15502
+[29] Z. Zheng, H. Cao, J. Chen, S. Tian, C. Li, M. Li, X. Sun, G. Luo,
+and X. Chen, “RoboECC: Multi-factor-aware edge-cloud collaborative
+deployment for VLA models,” arXiv preprint arXiv:2603.20711, 2026.
+[Online]. Available: https://arxiv.org/abs/2603.20711
+[30] B. Liu, Y. Zhu, C. Gao, Y. Feng, Q. Liu, Y. Zhu, and P. Stone,
+“LIBERO: Benchmarking knowledge transfer for lifelong robot learning,”
+in Advances in Neural Information Processing Systems, vol. 36, 2023,
+pp. 44 776–44 791. [Online]. Available: https://arxiv.org/abs/2306.03310

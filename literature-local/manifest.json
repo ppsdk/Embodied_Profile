@@ -1,0 +1,233 @@
+[
+  {
+    "file": "01-toward-real-time-vlas.pdf",
+    "pages": 31,
+    "bytes": 12899218,
+    "sha256": "41f4957159116939c581409a6774377ffa1bff0a549cdadcbd1aed9d0c4de879",
+    "detected_version": "2609.39822v1",
+    "title": "Toward Real-Time VLAs: Stage-Aware Two-Step Flow Denoising and System-Level Evaluation",
+    "source_url": "https://arxiv.org/abs/2609.39822v1",
+    "pdf_url": "https://arxiv.org/pdf/2609.39822v1",
+    "source_version": "arXiv 2609.39822v1"
+  },
+  {
+    "file": "02-realtime-vla-v2.pdf",
+    "pages": 9,
+    "bytes": 1619655,
+    "sha256": "f27f80d3d5f71f21bfe7400f8327a623220fcff36e370aa7beccbc87820839e3",
+    "detected_version": null,
+    "title": "Realtime-VLA V2: Learning to Run VLAs Fast, Smooth, and Accurate",
+    "source_url": "https://openaccess.thecvf.com/content/CVPR2026W/GigaBrainChallenge/html/Yang_Realtime-VLA_V2_Learning_to_Run_VLAs_Fast_Smooth_and_Accurate_CVPRW_2026_paper.html",
+    "pdf_url": "https://openaccess.thecvf.com/content/CVPR2026W/GigaBrainChallenge/papers/Yang_Realtime-VLA_V2_Learning_to_Run_VLAs_Fast_Smooth_and_Accurate_CVPRW_2026_paper.pdf",
+    "source_version": "CVPR Workshops 2026"
+  },
+  {
+    "file": "03-vla-across-xpus.pdf",
+    "pages": 14,
+    "bytes": 7136374,
+    "sha256": "7f7722ab35fa837324889022920ef24e196ae0c240bc529e82d770e9b212a2db",
+    "detected_version": null,
+    "title": "Characterizing Vision-Language-Action Models across XPUs: Constraints and Acceleration for On-Robot Deployment",
+    "source_url": "https://proceedings.mlr.press/v306/zhou26e.html",
+    "pdf_url": "https://raw.githubusercontent.com/mlresearch/v306/main/assets/zhou26e/zhou26e.pdf",
+    "source_version": "ICML 2026"
+  },
+  {
+    "file": "04-where-is-vla-inference-time-spent.pdf",
+    "pages": 26,
+    "bytes": 1104955,
+    "sha256": "b692954c471c4bbbbe704ebf6ecaa904d8fa4a8a01cdb9be627eef325913a6c3",
+    "detected_version": "2611.06710v1",
+    "title": "Where Is VLA Inference Time Spent? Bottlenecks and Optimization Interactions across GPUs",
+    "source_url": "https://arxiv.org/abs/2611.06710v1",
+    "pdf_url": "https://arxiv.org/pdf/2611.06710v1",
+    "source_version": "arXiv 2611.06710v1"
+  },
+  {
+    "file": "05-vla-perf.pdf",
+    "pages": 17,
+    "bytes": 1121043,
+    "sha256": "b7e67a7f05fcd6e34e3f0c71c4d2b834d1715fe02673874c77efb608c8ba7c95",
+    "detected_version": "2602.18397v1",
+    "title": "How Fast Can I Run My VLA? Demystifying VLA Inference Performance with VLA-Perf",
+    "source_url": "https://arxiv.org/abs/2602.18397v1",
+    "pdf_url": "https://arxiv.org/pdf/2602.18397v1",
+    "source_version": "arXiv 2602.18397v1"
+  },
+  {
+    "file": "06-vla-cpp.pdf",
+    "pages": 8,
+    "bytes": 1322871,
+    "sha256": "7ae3cd2fa60bc9e14a2f772e7e28ed48888adaf40a7f4b89b1719831f9f3a5bc",
+    "detected_version": "2606.08094v2",
+    "title": "vla.cpp: A Unified Inference Runtime for Vision-Language-Action Models",
+    "source_url": "https://arxiv.org/abs/2606.08094v2",
+    "pdf_url": "https://arxiv.org/pdf/2606.08094v2",
+    "source_version": "arXiv 2606.08094v2"
+  },
+  {
+    "file": "07-eaglevla.pdf",
+    "pages": 16,
+    "bytes": 8212604,
+    "sha256": "f0d66ecfc01172a527238d7b11c496dbf0c0664ff65ed4c23e921e50926b0b78",
+    "detected_version": "2607.12659v7",
+    "title": "EagleVLA: Towards Onboard Real-Time Robot Control via Foresight-Aligned Asynchronous Inference",
+    "source_url": "https://arxiv.org/abs/2607.12659v7",
+    "pdf_url": "https://arxiv.org/pdf/2607.12659v7",
+    "source_version": "arXiv 2607.12659v7"
+  },
+  {
+    "file": "08-reflex.pdf",
+    "pages": 16,
+    "bytes": 6742975,
+    "sha256": "4c50759b4aeb849f8a147af250f9b7c14bf1c44eeaf6ee50c0c6cd5609e2cf0f",
+    "detected_version": "2607.14695v2",
+    "title": "Reflex: Real-Time Vision-Language-Action Control through Streaming Inference",
+    "source_url": "https://arxiv.org/abs/2607.14695v2",
+    "pdf_url": "https://arxiv.org/pdf/2607.14695v2",
+    "source_version": "arXiv 2607.14695v2"
+  },
+  {
+    "file": "09-realtime-vla-flash.pdf",
+    "pages": 15,
+    "bytes": 3496846,
+    "sha256": "7f69c62457d39d7e4308d0446db179a578c751248e31d886266f6c792a486b50",
+    "detected_version": "2605.13778v1",
+    "title": "Realtime-VLA FLASH: Speculative Inference Framework for Diffusion-based VLAs",
+    "source_url": "https://arxiv.org/abs/2605.13778v1",
+    "pdf_url": "https://arxiv.org/pdf/2605.13778v1",
+    "source_version": "arXiv 2605.13778v1"
+  },
+  {
+    "file": "10-flashvla.pdf",
+    "pages": 17,
+    "bytes": 4875032,
+    "sha256": "74d35658a10c7a57fdf06a59e4bc021bb8de1bb4ea9b882f38f45e94b3abfa66",
+    "detected_version": "2608.27384v1",
+    "title": "FlashVLA: Streaming Action Decoding for Fast and Asynchronous VLA Inference",
+    "source_url": "https://arxiv.org/abs/2608.27384v1",
+    "pdf_url": "https://arxiv.org/pdf/2608.27384v1",
+    "source_version": "arXiv 2608.27384v1"
+  },
+  {
+    "file": "11-actecc.pdf",
+    "pages": 5,
+    "bytes": 3581979,
+    "sha256": "2696395c7f2806cde4860a078cc2e56c45719043e6dc4b3b86cf069563691ee9",
+    "detected_version": "2603.07949v3",
+    "title": "ActECC: Action Chunk Temporal Harnessing for Edge-Cloud Collaborative VLA Inference System",
+    "source_url": "https://arxiv.org/abs/2603.07949v3",
+    "pdf_url": "https://arxiv.org/pdf/2603.07949v3",
+    "source_version": "arXiv 2603.07949v3"
+  },
+  {
+    "file": "12-rtc.pdf",
+    "pages": 25,
+    "bytes": 9502903,
+    "sha256": "dd6d602be1f50b894d88517bf68916c4272885b2e29d96cffc426dacff41898f",
+    "detected_version": "2506.07339v2",
+    "title": "Real-Time Execution of Action Chunking Flow Policies",
+    "source_url": "https://arxiv.org/abs/2506.07339v2",
+    "pdf_url": "https://arxiv.org/pdf/2506.07339v2",
+    "source_version": "arXiv 2506.07339v2"
+  },
+  {
+    "file": "13-training-time-rtc.pdf",
+    "pages": 6,
+    "bytes": 3476416,
+    "sha256": "02963d5ae4e060e2be3cc8299f5e63046cdeafcb72127242c79fcb3331fa0108",
+    "detected_version": "2512.05964v2",
+    "title": "Training-Time Action Conditioning for Efficient Real-Time Chunking",
+    "source_url": "https://arxiv.org/abs/2512.05964v2",
+    "pdf_url": "https://arxiv.org/pdf/2512.05964v2",
+    "source_version": "arXiv 2512.05964v2"
+  },
+  {
+    "file": "14-vlalagbench.pdf",
+    "pages": 31,
+    "bytes": 4878527,
+    "sha256": "cbd6f8a0d456b648d0a054ce284810a78804e2a8cdfb726e9a305ddf05093672",
+    "detected_version": "2611.03103v2",
+    "title": "VLALagBench: Understanding When and Why VLA Inference Latency Matters",
+    "source_url": "https://arxiv.org/abs/2611.03103v2",
+    "pdf_url": "https://arxiv.org/pdf/2611.03103v2",
+    "source_version": "arXiv 2611.03103v2"
+  },
+  {
+    "file": "15-react-when-you-need-to.pdf",
+    "pages": 8,
+    "bytes": 4314256,
+    "sha256": "832eba7c7ff7048b81189229ba42d804856f0bebed19c749acf32ff3721b4c10",
+    "detected_version": "2609.22587v1",
+    "title": "React When You Need To: Event-Triggered Asynchronous Inference for VLA Policies",
+    "source_url": "https://arxiv.org/abs/2609.22587v1",
+    "pdf_url": "https://arxiv.org/pdf/2609.22587v1",
+    "source_version": "arXiv 2609.22587v1"
+  },
+  {
+    "file": "16-jittervla.pdf",
+    "pages": 5,
+    "bytes": 3487219,
+    "sha256": "7b2914271b26cdb7d1df628be4a768ef8d5382284ae02c0d9cc9927e6bec5840",
+    "detected_version": "2610.13628v1",
+    "title": "JitterVLA: A Replay Benchmark for Motion Quality in VLA-Driven Human-Robot Manipulation",
+    "source_url": "https://arxiv.org/abs/2610.13628v1",
+    "pdf_url": "https://arxiv.org/pdf/2610.13628v1",
+    "source_version": "arXiv 2610.13628v1"
+  },
+  {
+    "file": "17-running-vlas-at-real-time-speed.pdf",
+    "pages": 11,
+    "bytes": 1681218,
+    "sha256": "c9e97418bb7ede18c58a8ad1715060d8af21e0a00e6ffe158feb0a8a81f3571a",
+    "detected_version": "2510.26742v1",
+    "title": "Running VLAs at Real-time Speed",
+    "source_url": "https://arxiv.org/abs/2510.26742v1",
+    "pdf_url": "https://arxiv.org/pdf/2510.26742v1",
+    "source_version": "arXiv 2510.26742v1"
+  },
+  {
+    "file": "18-urgency-aware-denoising.pdf",
+    "pages": 19,
+    "bytes": 3694999,
+    "sha256": "80e98140312b99584d293cc4955d182a792ee6104edbb58ccca23cd3fe132006",
+    "detected_version": "2609.37772v1",
+    "title": "Urgent Actions Go First: Urgency-Aware Denoising for Real-Time VLA Control",
+    "source_url": "https://arxiv.org/abs/2609.37772v1",
+    "pdf_url": "https://arxiv.org/pdf/2609.37772v1",
+    "source_version": "arXiv 2609.37772v1"
+  },
+  {
+    "file": "19-acting-while-understanding.pdf",
+    "pages": 20,
+    "bytes": 11003715,
+    "sha256": "04f9f36922ad5eb59175415f911a4c3ae06b81235d9383ddb208354c1b46d9db",
+    "detected_version": "2606.15285v1",
+    "title": "Acting While Understanding: Asynchronous Semantic-Action Decoupling for Real-Time Vision-Language-Action Models",
+    "source_url": "https://arxiv.org/abs/2606.15285v1",
+    "pdf_url": "https://arxiv.org/pdf/2606.15285v1",
+    "source_version": "arXiv 2606.15285v1"
+  },
+  {
+    "file": "20-beyond-llm-serving.pdf",
+    "pages": 17,
+    "bytes": 1248386,
+    "sha256": "64fbdcff58a0d999d245f7c23954c1b4f76e8b27008bb0e3b640a0a2437a1908",
+    "detected_version": "2610.05062v2",
+    "title": "Beyond LLM Serving: Characterizing Vision-Language-Action Workloads for Embodied AI System Design",
+    "source_url": "https://arxiv.org/abs/2610.05062v2",
+    "pdf_url": "https://arxiv.org/pdf/2610.05062v2",
+    "source_version": "arXiv 2610.05062v2 · ASPLOS 2027 接收稿"
+  },
+  {
+    "file": "21-embodied-cpp.pdf",
+    "pages": 12,
+    "bytes": 2315768,
+    "sha256": "9c26795d85fc431283566eb343ffbd8c34d29c8df03e81c5419f17a7510a439c",
+    "detected_version": "2607.02501v2",
+    "title": "Embodied.cpp: A Portable Inference Runtime of Embodied AI Models on Heterogeneous Robots",
+    "source_url": "https://arxiv.org/abs/2607.02501v2",
+    "pdf_url": "https://arxiv.org/pdf/2607.02501v2",
+    "source_version": "arXiv 2607.02501v2"
+  }
+]

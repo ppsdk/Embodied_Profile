@@ -1,0 +1,3644 @@
+
+===== PDF PAGE 1 =====
+WHERE IS VLA INFERENCE TIME SPENT? BOTTLENECKS AND
+OPTIMIZATION INTERACTIONS ACROSS GPUS
+Muhammad Danish Waseem * 1 Ahmed Ali-Eldin Hassan * 1
+ABSTRACT
+Vision-language-action (VLA) models map camera observations and language instructions to robot actions.
+However, their large backbones and repeated action generation can make inference take longer than the robot
+real-time requirements for its next action. To reduce the load of VLA computations, researchers have proposed
+multiple optimization approaches, including quantization and pruning. These optimizations can be combined
+with other general optimizations such as better kernel compilation or using CUDA graphs instead of the eager
+mode. However, most of these optimization results are usually reported on a single GPU type, typically for a
+few VLA models, with no analysis on what are the real bottlenecks for a model on a particular hardware or how
+these optimization would generalize beyond the reported results. In this paper, we provide a comprehensive
+measurement study of seven families of inference optimization methods, from CUDA graphs and compilation to
+token pruning and quantization, on seven state-of-the-art VLAs evaluated on four GPU families ranging from a
+datacenter H100 to an embedded Jetson Thor. We analyse how CPU launch overhead, memory bandwidth and
+kernel efficiency jointly shape optimization gains, and how applying one method changes the benefit of another.
+From this analysis, we derive VLA-Triage, guidelines for stacking optimizations under latency budgets. The
+guidelines identify which stages can provide the required saving and which combinations need testing in the
+deployed execution mode.
+1
+INTRODUCTION
+Vision-language-action models (VLAs) are multimodal
+models that enable robots to translate visual observations
+and natural-language instructions into executable actions,
+such as moving an arm or opening a gripper. They typi-
+cally build on pretrained vision-language models that are
+trained on robot demonstrations, connecting visual and se-
+mantic knowledge with the physical skills needed to perform
+tasks (Zitkovich et al., 2023).
+VLAs aim to support general-purpose robots that can follow
+diverse instructions and generalize to unfamiliar objects and
+environments (Kim et al., 2024; Intelligence et al., 2025).
+Internally, VLAs typically run a VLM with millions or bil-
+lions of parameters to generate the robot’s control steps.
+This limits the reaction time of a robot by the inference
+latency of the VLA. At each policy inference step, a typical
+VLA receives a natural-language instruction, represented as
+text, and image observations from one or more cameras. In
+1Department
+of
+Computer
+Science
+and
+Engieering,
+Chalmer University and University of Gothenburg, Gothen-
+burg, Sweden.
+Correspondence to:
+Muhammad Danish
+Waseem <danishm@chalmers.se>, Ahmed Ali-Eldin Hassan
+<ahmed.hassan@chalmers.se>.
+a common architecture, a vision encoder converts camera
+images into visual embeddings, which are projected into the
+language model’s embedding space and processed jointly
+with the instruction tokens by a transformer backbone. The
+resulting representations condition the prediction of a robot
+action or a short sequence of actions with the action genera-
+tions performed using an action-head.
+VLAs need to be real-time, providing a robot with a suffi-
+cient number of actions such that the robot does not stall.
+Robots typically operate with strictly bounded latencies to
+maintain a continuous, closed-loop feedback cycle. In addi-
+tion, if a VLA is too slow, it acts on stale visual data, i.e., by
+the time the model computes and outputs a command, the
+physical world has already changed leading to dropped ob-
+jects, collisions, or unstable movement. This is challenging,
+especially when the VLA is running on the limited on-robot
+hardware. One approach to reduce the computational time
+of VLAs is to use optimization methods such as, token prun-
+ing, quantization, compilation, or CUDA graphs. However,
+our study of 25 published paper (Appendix E) reveals that
+most of these approaches do not consider the intricacies of
+the different VLA architectures and the hardware they run
+on.
+VLAs today vary in architecture, backbone size, visual to-
+ken count and action path. These choices decide which
+arXiv:2611.06710v1  [cs.RO]  4 Nov 2026
+
+
+===== PDF PAGE 2 =====
+Where Is VLA Inference Time Spent?
+stage dominates latency and therefore which optimization
+can help. The backbone size sets how many weight bytes
+every pass must read, so a large model could spend most
+of its time reading the model weights, whereas a smaller
+model could spend its time in the denoising loop of action
+head. In addition, previous work on VLA optimizations
+does not consider the inherent bottlenecks of the underlying
+hardware platform projecting generality of the results while
+only evaluating the work on a limited set of hardware. For
+example, many previous works evaluate the optimizations
+on GPUs such as NVIDIA RTX 4090s, a GPU that has a
+heavy weight and high power draw—it is neither designed
+for running on a robot platform nor is available on most
+clouds, hence, not supporting a cloud-robotic deployment.
+In this work, we provide a comprehensive study of VLA
+optimization performance. We start by analyzing seven fam-
+ilies of inference optimization methods, namely; CUDA
+graphs, compilation, fused attention, batching, reducing the
+denoising steps, token pruning and quantization. We evalu-
+ate these optimizations on seven VLAs, namely; OpenVLA,
+OpenVLA-OFT, LLaVA-VLA, CogACT, π0.5, GR00T, and
+SmolVLA, with four kinds of action head (token decoding,
+parallel decoding, diffusion, flow matching). These com-
+binations are then tested on four different GPU families;
+a datacenter grade H100, a cloud A10G, a consumer RTX
+4090, and an embedded Jetson Thor.
+Our evaluations focus on the latency gains of these optimiza-
+tions, showing that the optimization results are non-uniform.
+Gains differ between GPUs in magnitude, in sign and in
+rank.
+For example, compiling GR00T with CUDA graphs makes
+it faster on the H100 and slower on the Thor, and storing
+CogACT’s weights in 8 bits makes it faster on the A10G and
+slower on the H100. In addition, we find that the choice of
+baseline to compare an optimization method to can be mis-
+leading, e.g., FastV (Chen et al., 2024) and several other to-
+ken pruning methods (Appendix E) select the visual tokens
+to prune by their attention weights, so it is typically evalu-
+ated and compared to running with unfused attention. How-
+ever, VLAs in production are often deployed with fused at-
+tention kernels such as FlashAttention-2 (Dao, 2024), which
+never write attention weights to memory. Measured against
+unfused attention, FastV at 50% pruning saves 21.4% of
+OpenVLA-OFT’s inference time on an H100. Measured
+against FlashAttention-2, the same run saves 6.9%, because
+the selector reads attention weights and forces the slower
+kernel (Table 5).
+Our analysis also shows that each stage of inference is lim-
+ited by either the GPU compute power, its memory band-
+width, or the CPU that launches the GPU kernels. This
+means that the same stage can be subject to a different bottle-
+neck on different GPUs. Therefore, a proposed optimization
+0
+200
+400
+latency (ms)
+1.0
+1.5
+2.0
+2.5
+inferred slowdown
+from idle steps
+budget
+200 ms
+π0.5 (chunk 10)
+unpruned
+pruned
+eager
+graphs / compiled
+0
+100
+200
+300
+latency (ms)
+budget
+150 ms
+OFT (chunk 8)
+H100
+A10G
+Thor
+RTX 4090
+Replay of the asynchronous action queue
+Figure 1. Inference latency against the robot’s budget. Replay of
+asynchronous action queue. Points are measured latencies and
+dashed lines the budgets B of Equation (1). Beyond B the queue
+finishes before the next action chunk arrives; the vertical axis is
+the resulting slowdown.
+method’s benefit may not extend beyond the platform it is
+tested on.
+In addition, optimization methods can be combined, or
+stacked. Hence, running multiple optimizations in sequence
+means that later VLA optimizations act on the inference
+stages that are left by previous optimizations. Hence, the
+total gains from a later method depends on the methods
+applied before it. Based on the above observations, we for-
+malize VLA-Triage, a systematic approach for evaluating
+the expected gains of multiple VLA optimization methods
+on a given hardware. To summarize, our paper has three
+connected contributions:
+• Characterisation: paired measurements of inference-
+stage costs and optimization benefits across seven
+VLAs and four GPU-host platforms, including cases
+where a method helps on one platform and hurts on
+another.
+• Interactions: We show how graphs, compilation and
+pruning change the gains for later applied methods,
+and how reusing standalone gains can change latency-
+budget decisions.
+• Guidelines:
+A measurement-based workflow for
+choosing an execution mode, checking feasibility un-
+der stated assumptions, and validating method combi-
+nations to be used in deployment.
+2
+BACKGROUND
+2.1
+VLA Computation and Time Budgets
+VLA inference has three main stages. First, a vision en-
+coder converts images into visual tokens. After that, the
+language backbone processes these tokens together with
+the task instructions; this stage is called prefill. Finally, an
+
+
+===== PDF PAGE 3 =====
+Where Is VLA Inference Time Spent?
+Table 1. The seven evaluated VLAs. Token counts cover all cameras and total prefill. AR: autoregressive; DiT: diffusion transformer;
+CFG: classifier-free guidance. A: actions executed per inference; Ar: actions queued when requesting the next chunk; B: latency budget
+(Section 2). CogACT executes one action per inference despite predicting a chunk. Kernel counts and T use eager bf16, batch one, on
+H100.
+Model
+Family
+LLM
+Vision
+Action path
+vis. tok.
+prefill tok.
+A
+Ar
+B (ms)
+kernels
+T (ms)
+OpenVLA
+decoding
+Llama-2 7B
+DINOv2+SigLIP
+AR decode, 7 tok.
+256
+291
+1
+–
+50
+12k
+103.8
+OpenVLA-OFT
+prefill-heavy
+Llama-2 7B
+DINOv2+SigLIP
+parallel + MLP
+512
+605
+8
+3
+150
+2.7k
+42.4
+LLaVA-VLA
+decoding
+Vicuna 7B
+CLIP-L/336
+AR decode, 37 tok.
+576
+633
+5
+2
+100
+60k
+483.6
+CogACT
+prefill-heavy
+Llama-2 7B
+DINOv2+SigLIP
+DiT, 10 DDIM×CFG
+256
+276
+1
+–
+50
+4.4k
+50.7
+π0.5
+flow
+Gemma 2B
+SigLIP-So400m
+flow expert, 10 steps
+512
+712
+10
+4
+200
+13k
+111.6
+GR00T N1.7
+flow
+Qwen3-VL 2B
+Qwen3-VL ViT
+DiT flow, 4 steps
+128
+156
+16
+7
+350
+7.7k
+74.9
+SmolVLA
+flow
+SmolVLM2 0.5B
+SigLIP
+flow expert, 10 steps
+128
+149
+50
+24
+1200
+26k
+208.3
+action-generation stage produces the robot’s commands. A
+chunk is a sequence of actions produced by one inference,
+so the robot can execute several control steps before request-
+ing another prediction. One of the main differences between
+VLA models is in how they generate actions. This can be
+categorized in three main model categories:
+1. Autoregressive
+decoding
+models,
+e.g.,
+Open-
+VLA (Kim et al., 2024) and LLaVA-VLA (Song et al.,
+2026): Represent actions as a sequence of tokens, gen-
+erated one per forward pass. Repeated passes read
+the language-model weights, making memory trans-
+fers, CPU kernel launches, and kernel performance
+important.
+2. Prefill-heavy models, e.g., OpenVLA-OFT (Kim et al.,
+2025) and CogACT (Li et al., 2024): Run the language
+backbone once during prefill. OpenVLA-OFT predicts
+a chunk using action placeholder tokens processed in
+parallel. CogACT feeds prefill embeddings into a small
+diffusion transformer sampled with DDIM, a diffusion
+sampling method (Song et al., 2020).
+3. Iterative flow models, e.g., π0.5 (Intelligence et al.,
+2025), GR00T (Bjorck et al., 2025), SmolVLA (Shukor
+et al., 2025): Refine an action chunk through multiple
+flow-matching steps (Lipman et al., 2022), using a
+small action network. We measured with four steps for
+GR00T and ten for π0.5 and SmolVLA.
+The inference deadline depends on how the robot consumes
+its actions. A single-action policy must finish inference
+within one control period ∆, which is set by the robot mo-
+tor frequencies. With asynchronous execution, a chunked
+policy computes the next chunk while the robot executes
+actions already in an action queue (Black et al., 2026). This
+can lead to the VLA acting on stale video data. Hence the
+number of actions should not be too large such that the
+robot will fail due to working on stale video data, or too few
+such that the robot movements are sluggish due to the VLA
+inference time.
+We model the chunking policy through the asynchronous
+scheduler of LeRobot (Cadene et al., 2026), which initiates
+Vision encoder
+Language prefill
+Action generation
+CUDA graphs
+Compilation / fused attention
+removes CPU launches
+replaces GPU kernels
+Token pruning
+AR decode cache
+Step reduction
+Quantisation
+AR decode LM layers
+Batching
+Figure 2. Where the optimizations act in VLA inference. Pruning
+reduces tokens only in LLM Prefill. VLA quantization methods
+usually quantise the vision encoder and language model and keep
+a separate action head in full precision, because it is most sensitive
+to quantization error (Xu et al., 2026b; Akbari et al., 2026). The
+hatched band marks autoregressive decoding, which runs the lan-
+guage model.
+inference when Ar actions remain in the robot’s execution
+queue. For comparison, in our experiments, we request the
+next chunk when roughly half the current chunk remains:
+Ar = ⌊(A −1)/2⌋for chunk length A. The minus one
+accounts for discarding the action aligned with the obser-
+vation time. The queued actions provide time for the next
+inference. With control period ∆=50 ms (20 Hz), used in
+all our experiments, this window is
+B =
+(
+∆,
+single-action policy,
+Ar∆,
+asynchronous chunked policy.
+(1)
+Budgets range from 50 ms to 1200 ms (Table 1), based on the
+number of actions generated simultaneously by the VLA.
+We compare measured inference time T with B. Serial
+preprocessing of duration tpreproc leaves B−tpreproc for the
+model. If inference exceeds this window, the robot exhausts
+queued actions and spends a fraction qidle of control steps
+idle. Figure 1 plots the resulting inferred slowdown 1/(1 −
+qidle) for executing the same action trajectory.
+
+
+===== PDF PAGE 4 =====
+Where Is VLA Inference Time Spent?
+2.2
+Optimizations and Hardware Boundaries
+Figure 2 maps the methods to the work they change. For in-
+terpreting performance, we distinguish methods that remove
+repeated work from those that change the GPU kernels
+used. Work-removing methods eliminate repeated opera-
+tions. CUDA graphs (NVIDIA, 2026a) reduce repeated
+CPU launches by replaying recorded kernel sequences. Vi-
+sual token pruning (Chen et al., 2024) removes image tokens
+after early layers. Step reduction (Tang et al., 2026; Luan
+et al., 2026) removes denoising passes in the action head.
+Kernel-replacing methods change how the GPU executes the
+computation. torch.compile (Ansel et al.) fuses opera-
+tions and generates kernels. Fused attention avoids writing
+large attention matrices to memory. Quantization (Park
+et al., 2024) compresses weights (int8, int4) or uses lower-
+precision arithmetic (FP8, int8). A quantization scheme
+specifies weight and activation precision, together with a
+scaling rule. Weight-only quantization retains bf16 (16-bit
+floating-point) activations; int8 compute uses int8 weights
+and activations for matrix multiplication. FP8 and NVFP4
+use 8-bit and 4-bit floating-point values, respectively. Differ-
+ent quantization schemes can use different kernel libraries.
+Batching processes requests together, sharing weight reads
+to improve throughput.
+We call graphs, compilation and fused attention accuracy-
+neutral because they preserve the intended computation up
+to numerical rounding. We call pruning, step reduction, and
+quantization accuracy-risking, as they change the computa-
+tion and require task-specific accuracy evaluation.
+3
+METHODOLOGY
+3.1
+What We Measure
+We evaluate the inference optimization methods shown in
+Figure 2, with seven VLA models listed in Table 1. Table 7
+in Appendix lists the four GPU-host systems we tested with,
+along with their software versions, measured throughput,
+bandwidth and CPU launch costs.
+We measure the time starting after CPU image preprocessing
+and ending when the model returns its actions.
+We validate that the model’s input and output remain valid
+during measurements (details in Appendix A).
+Execution modes.
+We compare three execution modes.
+1) In eager execution, PyTorch launches operations as they
+run. 2) CUDA graphs replay recorded GPU work with
+a single CPU launch. 3) torch.compile is used with
+its reduce-overhead option, which also uses CUDA
+graphs where supported, and its max-autotune option,
+which also benchmarks alternative matrix-multiplication
+kernels. The Llama-family VLA stages are compiled sepa-
+rately so that CUDA events can still time them, with decode
+served by one graph over a fixed-size masked cache. OpenPi
+ships π0.5 with the whole call compiled, and we keep that
+scope. For GR00T we compile the DiT action loop, which
+takes most of the inference time, and leave the Qwen3-VL
+backbone eager. For SmolVLA, compiling the whole call
+has no effect. Its vision embedding selects tokens with a
+mask computed from the image, so the resulting shape is
+only known at runtime. The compiler cannot trace such an
+operation, and torch.compile would then run the entire
+function eagerly. We therefore compile only the denoising
+step, which runs ten times per inference.
+We keep each VLA’s attention backend as released. The
+Llama models use FlashAttention-2 (Dao, 2024), GR00T
+and SmolVLA use scaled dot-product attention (SDPA), and
+π0.5 uses unfused attention with OpenPi’s explicit prefix-
+LM mask, which the fused kernels do not accept. Accuracy-
+neutral modes are compared against eager execution. To-
+ken pruning and step reduction are evaluated against the
+unpruned and full-step baseline, respectively, in the same
+execution mode.
+Quantization is compared in two execution modes. The
+main comparison (Table 8) uses reduce-overhead compila-
+tion, with the bf16 baseline measured in the same mode as
+the quantised runs. A separate comparison measures the
+same schemes under CUDA graphs without compilation,
+to separate the gain of the quantised kernels from the gain
+the compiler adds by fusing their scaling and casting. Only
+language-backbone linear layers are quantised. For each
+quantization scheme and platform, we time the available li-
+brary implementations and use the fastest one whose output
+error stays within 1.25 times the smallest error among them
+(Table 9).
+Timing protocol and error thresholds.
+Short GPU ker-
+nels make latency sensitive to CPU launch delays. We pin
+the issuing process to an idle CPU core near the GPU and
+warm up before timing. Each measurement round repeats
+the job’s selected configurations. We report medians of
+at least 200 inferences per configuration, or 100 batches
+for batching. Across repeated jobs, the median latency dif-
+ference is 0.2% under CUDA graphs and 1.4% in eager
+execution (Appendix B). The largest eager baseline change
+we observed, when remeasuring the RTX 4090 baselines, is
+5.3% (Appendix B).
+3.2
+What Each Optimization Changes
+We test whether a saving measured before an optimization
+remains applicable after it. We call this measurement reuse.
+We ask whether the earlier optimization changes the GPU
+work. We call a change execution-preserving if it mainly re-
+moves CPU launches while retaining GPU kernels and their
+
+
+===== PDF PAGE 5 =====
+Where Is VLA Inference Time Spent?
+input dimensions, otherwise it is execution-altering. Compi-
+lation, pruning and quantization fall in the latter group. The
+distinctions serve different purposes. Accuracy-neutral or
+risking indicates whether task validation is needed. Work-
+removing or kernel-replacing describes what the method
+changes. Execution-preserving or altering indicates whether
+eager measurements may remain informative.
+Accounting for stage gains.
+If an optimization changes
+only the stage it targets, accelerating a fraction σ of baseline
+latency by a factor s saves an overall fraction g = σ(1−1/s)
+of baseline time. Here the stage share σ is the fraction of
+inference time spent in the affected stage, and s is its speed-
+up. We use the identity to explain measured changes. An
+earlier optimization can change the stage share σ, the speed-
+up s, or both. For instance, once compilation shortens the
+action loop, it lowers action head share σ, leaving fewer
+denoising steps less time to save. Similarly, pruning lowers
+the share of prefill layers and also changes their matrix
+sizes, and with them the speed-up s of the quantised kernels
+applied to them. Section 5 examines these effects.
+3.3
+Stage Timings and Hardware Reference Costs
+We record stage times using CUDA events. Separate CUDA
+Profiling Tools Interface (CUPTI) traces record kernel busy
+time K: the total GPU duration during which at least one
+kernel is executing. We estimate whole-inference time out-
+side kernels as I = T −K, using unprofiled latency for T
+to limit profiler host-side instrumentation overhead.
+For each matrix or attention operator o in stage j of a VLA,
+we count its floating-point operations Fo and estimate its
+memory traffic Wo. With the platform’s measured peak com-
+pute throughput C and DRAM bandwidth BW (Table 7),
+the roofline reference time for stage j is:
+Lj =
+X
+o∈j
+max
+Fo
+C , Wo
+BW
+
+(2)
+Measured time can exceed Lj because of uncounted traffic,
+launch gaps and inefficient kernels. Optimization decisions
+rely on direct measurements on the target. Appendix C
+details the reference calculations.
+The roofline reference (Williams et al., 2009) (Figure 3)
+compares arithmetic intensity (FLOPs per byte) with the
+ridge point C/BW, where the idealised memory and com-
+pute references cross. For a bf16 linear layer with n param-
+eters and M tokens, 2Mn operations and 2n weight bytes
+give an intensity near M when weight reads dominate; long
+prefills can approach the compute limit, while single-token
+decoding (M = 1) lies on the memory side .
+4
+BOTTLENECKS OF EACH VLA STAGE
+Figure 3 shows the roofline model for the different stages of
+the seven VLAs on the four GPUs. Autoregressive decoding
+approaches the memory reference on A10G and Thor. H100
+leaves more headroom. On the H100, a decoded Llama-
+2-7B token takes 9.6 ms under graphs (Table 4) against a
+3.7 ms weight-read reference at the measured bandwidth.
+Each pass issues well over a thousand kernels. Compilation
+with max-autotune reduces kernel counts and brings the time
+per decoded token to 5.7 ms. Many of these kernels are short
+elementwise and normalisation operations that move little
+data and leave DRAM bandwidth underused, so fusing them
+closes part of the gap. The measurements do not isolate
+how much of the remaining gap each kernel accounts for.
+All Thor stages lie left of the ridge point under this traffic
+estimate, where memory cost exceeds compute cost in the
+reference.
+The gap to measured performance can include kernel inef-
+ficiency, CPU launches and differences in actual traffic, so
+position in Figure 3 alone does not establish the bottleneck.
+Appendix Figure 8 helps interpret stage costs using mea-
+sured graph savings, estimated overhead for flow models,
+compute and memory reference costs, and the unexplained
+remainder. The flow-model estimates do not isolate CPU
+waiting. Graphs can reduce launch delays, pruning can re-
+duce token-dependent work, and quantization can reduce
+weight traffic or change arithmetic costs. Their opportunities
+therefore depend on which costs remain.
+4.1
+CPU Launch Costs and GPU Kernels
+Reducing time outside kernels.
+For the Llama-based
+models, CUDA graphs save more where the estimated idle
+share I/T is larger (Appendix Figure 9). The idle share is
+the fraction of eager inference time in which no GPU kernel
+is running. On the A10G and Thor, decode loops spend
+more time reading weights and gain little from graphs. The
+saving depends on whether the CPU can launch the next
+kernel before the GPU finishes its current work.
+Compilation and fusion.
+Compilation fuses elementwise
+and normalisation operations, reducing kernel counts by
+1.9× to 2.8× in our experiments, and providing additional
+speed-ups after CUDA graphs reduce time outside kernels.
+Figure 4a shows both effects. Its bar heights give the speed-
+up over graphs alone, and its bar labels the ratio of ea-
+ger to compiled kernel counts. Fewer kernels also means
+fewer launches, so the speed-up may come from launch
+and scheduling savings as much as from reduced DRAM
+traffic. Compilation also changes the preferred quantization
+scheme. For OpenVLA-OFT on H100, static FP8 is fastest
+under compilation, speeding up whole inference by 1.43×
+over compiled bf16 and prefill alone by 1.68× (Table 8).
+
+
+===== PDF PAGE 6 =====
+Where Is VLA Inference Time Spent?
+Figure 3. Stage throughput against each platform’s roofline reference, unpruned bf16 at batch one. Colour denotes the model and shape
+denotes the stage. Arithmetic intensity uses the operator traffic of Equation (2).
+H100
+A10G
+Thor
+RTX
+4090
+1.0
+1.2
+1.4
+speed-up over CUDA graphs
+1.9
+1.9
+2.2
+2.3
+2.0
+1.9
+2.7
+2.8
+2.1
+2.1
+2.2
+2.2
+1.9
+1.9
+2.7
+2.8
+(a) compilation beyond graphs
+OFT
+CogACT
+OpenVLA
+LLaVA-VLA
+without graphs
+OFT
+CogACT
+OpenVLA
+LLaVA
+10−1
+100
+101
+102
+GiB above the weights
+(b) memory above the weights, batch 1 and 8
+eager
+compiled
+CUDA graphs
+graphs, 4 pruning levels
+batch 8
+Figure 4. Latency benefits and memory costs of accuracy-neutral methods. (a) Speed-up of reduce-overhead compilation over CUDA
+graphs alone for the four Llama-based models. The RTX 4090 shows compilation without graphs. Bar labels give the eager kernel count
+divided by the compiled count. (b) GPU memory beyond the model weights at batch sizes one and eight, medians over the GPUs where
+the configuration fits. The CUDA-graphs bars hold one graph. The four-level bars hold one graph per pruning level, each with its own
+memory pool, and at batch eight OpenVLA-OFT and LLaVA-VLA then exceed the 24GB of an RTX 4090 or A10G.
+Under graphs without compilation it is instead the slowest
+of the three, at 33.5 ms against 31.5 ms for dynamic FP8
+and 31.0 ms for int8 compute. Compilation changes two
+things at once. It fuses the scaling and casting of activa-
+tions into neighbouring kernels, and it can select different
+matrix-multiplication kernels.
+Compilation slowdowns and resource costs.
+Compila-
+tion can also slow inference. For GR00T on Thor, compiler-
+generated copy and conversion kernels increase GPU kernel
+duration despite shorter gaps between kernels (“GR00T
+compiled on the Thor” in Appendix D). Execution modes
+also require memory and setup time. Each captured graph
+uses fixed tensor dimensions and reserved GPU memory
+pools, while compilation can take minutes (Appendix Ta-
+ble 6). Figure 4b shows the memory each execution mode
+needs beyond the model weights. A CUDA graph is cap-
+tured for fixed tensor shapes, so a deployment that varies
+its batch size or pruning level at run time must keep one
+graph per shape resident. Each graph reserves a memory
+pool roughly as large as the activation memory of eager in-
+ference at that batch size. At batch eight, four pruning-level
+graphs held at once reserve 11 to 13 GB of pools on top of
+13 to 14 GB of weights for OpenVLA-OFT or LLaVA-VLA,
+which exceeds the 24 GB of an RTX 4090 or A10G.
+4.2
+Tokens, Steps and Quantization
+Token pruning.
+Pruning reduces token-dependent work in
+the language-model layers. We use random token selection
+to measure the latency effect of token count.
+These timings measure performance at each token count.
+They do not determine which token-selection method pre-
+serves task accuracy. Under CUDA graphs, prefill latency
+generally shortens with token count (Appendix Figure 10).
+Pruning reduces token-dependent computation but does not
+eliminate the weight reads of layers that still run.
+Fewer tokens do not always reduce latency.
+Matrix-
+multiplication (GEMM) kernels process tokens in fixed-size
+blocks called tiles, so removing tokens that do not empty
+a whole tile saves little. Some measured points even be-
+come slower as the token count falls (Appendix Figure 10),
+likely because the library selects a different kernel at the new
+shape. In eager execution, pruning can also stop helping
+once CPU launches, rather than GPU work, set the latency.
+Token selection adds its own cost. FastV (Chen et al., 2024)
+ranks visual tokens by attention weights. Obtaining those
+weights requires a slower, unfused attention implementation.
+Table 5 compares these variants with random selection,
+
+
+===== PDF PAGE 7 =====
+Where Is VLA Inference Time Spent?
+showing that selection overhead and the attention backend
+directly affect the realised latency saving.
+Fewer denoising steps.
+In flow and diffusion heads, each
+denoising step repeats a forward pass over identical action-
+head weights. Fewer steps shorten this loop while leaving
+vision and prefill unchanged. Appendix Table 4 separates
+the cost of one denoising step from the time outside the
+denoising loop. In eager execution, small action heads
+issue many short kernels, leaving the GPU waiting for CPU
+launches. Compilation accelerates individual steps in π0.5
+and SmolVLA by over 2×, whereas GR00T’s generated
+kernels on Thor lengthen step time.
+Quantization.
+Quantization stores weights at lower pre-
+cision. Quantization schemes that also quantize activations
+use lower-precision inputs for matrix multiplication. As
+shown in Table 8, weight-only quantization schemes (int8,
+int4) accelerate memory-bandwidth-bound stages, cutting
+decode loop latency on the A10G and Thor. During prefill,
+dequantization and kernel overhead can outweigh the time
+saved by reading fewer weight bytes. Activation quanti-
+zation schemes (FP8, int8 compute) use lower-precision
+tensor cores to accelerate dense prefill GEMMs. They need
+enough tokens for this saving to outweigh quantization and
+scaling overhead. A weight-only quantization scheme can
+therefore shorten decode while lengthening prefill in the
+same inference.
+5
+HOW ONE OPTIMIZATION CHANGES THE
+NEXT
+A deployment may combine methods whose benefits were
+measured separately. We ask whether a method’s saving still
+holds once another optimization has been applied. We use
+the distinction between execution-preserving and execution-
+altering from Section 3.2 to interpret the results.
+Measuring the change in saving.
+On a fixed model, plat-
+form and software version, we measure the baseline T0, the
+earlier optimization alone T1, the later method alone T2, and
+both together T12. The later method saves T0 −T2 without
+the earlier optimization and T1 −T12 with it. We test two
+assumptions about whether that saving remains unchanged.
+Percentage reuse assumes the later method saves the same
+percentage of time, giving Treuse = T1(T2/T0). Millisec-
+ond reuse assumes it saves the same number of milliseconds,
+giving Treuse = T1 −(T0 −T2). We compare the latency
+implied by each assumption with the measured T12. An
+assumption is optimistic when the implied latency is lower
+than measured, and pessimistic when it is higher. We report
+cases where measured latency exceeds the implied value by
+more than 5.3%, the largest eager baseline change observed
+during remeasurement (Section 3).
+5.1
+Three Interaction Cases
+We perfrom a case-study on three example and likely opti-
+mization sequences (summarized in Figure 5). These cases
+examine the selected sequences, not all possible optimiza-
+tion combinations.
+Case 1: CUDA graphs, then pruning.
+CUDA graphs
+leave the GPU kernels unchanged. Pruning therefore re-
+moves the same token-dependent work as in eager execution.
+Graphs also remove launch overhead, so total inference is
+shorter. The kernel time that pruning removes is then a
+larger share of that shorter total. In eager execution part
+of that kernel time was hidden behind CPU launches, so
+the milliseconds saved change as well. The eager percent-
+age therefore does not carry over exactly. In the recorded
+comparisons, measured latency under CUDA graphs ranges
+from 23% below to less than 1% above the value implied by
+applying pruning’s eager percentage saving unchanged. Pro-
+files show that the small excesses involve changes in both
+kernel time and time outside kernels. Appendix F splits each
+excess into a kernel-time term and a time-outside-kernels
+term from the traces, and shows that both stay within about
+1 ms on the H100 and A10G and largely cancel on the Thor.
+LLaVA-VLA needs separate treatment because CUDA
+graphs change its decoding cache. Its decoding attends over
+a fixed-size masked cache, changing kernel timing (Sec-
+tion 3.2). LLaVA-VLA’s pruning savings must therefore
+be measured under CUDA graphs rather than carried over
+from eager execution. Figure 5 plots LLaVA-VLA in the
+“Graphs with cache change” row. OpenVLA uses the same
+cache layout, but its recorded timing changes are small, so
+we treat it as approximately execution-preserving.
+Case 2: Compilation, then pruning or fewer denoising
+steps.
+Compilation changes kernel execution times. This
+changes how much time pruning or fewer steps can save. For
+CogACT, 75% pruning saves 3.9 ms on H100 in eager exe-
+cution and 4.1 ms after max-autotune compilation. Prefill
+is a small share of CogACT’s time on H100 in both modes,
+so pruning has little to remove either way. However, on
+A10G, CogACT’s saving falls from 74.2 to 33.5 ms as com-
+pilation already shortens prefill (Appendix Table 13). Com-
+piler mode also matters: switching unpruned CogACT from
+reduce-overhead to max-autotune on A10G saves 42.7 ms,
+more than the subsequent pruning saves.
+Of 84 compilation-and-pruning configurations, eight take
+over 5.3% longer than percentage reuse implies: six on
+A10G and two on Thor. The largest discrepancy is 19%.
+The assumption can also understate savings, as in every
+H100 comparison in Figure 5.
+For π0.5 and SmolVLA, compilation accelerates denoising
+more than the remaining inference. Removing steps then
+
+
+===== PDF PAGE 8 =====
+Where Is VLA Inference Time Spent?
+−100%
+−50%
+0
++50%
++100%
++150%
++200%
+Difference from assumed latency: 100(T12/Treuse −1) (%)
+Graphs + pruning
+Graphs with cache change
++ pruning
+Compilation + pruning
+Pruning + quantisation
+(compiled)
+Pruning + quantisation
+(graphs)
+Compilation + fewer steps
+More saving than assumed
+Less saving than assumed
+H100
+A10G
+Thor
+RTX 4090
+Figure 5. Testing whether a separately measured percentage saving carries over to a combination. Each point compares one measured
+combination T12 with the latency implied by the separate measurements, T1T2/T0, for one model, platform and setting, such as a pruning
+level, quantization scheme or step count. Zero means the percentage saving is unchanged. Positive values mean less saving than assumed,
+and negative values mean more. Appendix Tables 14–15 give the counts and millisecond-reuse results.
+saves less time. GR00T on Thor shows the reverse: compi-
+lation lengthens its steps (Section 4.2).
+In 29 of 32 flow-model comparisons, latency is more than
+5.3% higher than the percentage reuse implies, reaching
+up to 227% higher. For SmolVLA on RTX 4090, the as-
+sumption gives 17.4 ms versus 56.9 ms measured. Carrying
+over the eager millisecond saving gives zero or negative
+latency in 21 comparisons. Pruning and step-reduction sav-
+ings therefore need measurement in the chosen compiler
+mode.
+Case 3: Pruning, then quantization, with execution mode
+fixed.
+Pruning is work-removing because it reduces token-
+dependent computation. The smaller matrices can neverthe-
+less change kernel selection and efficiency. Quantization’s
+benefit can change in two ways. Pruning can reduce the
+share of inference spent in the layers quantization acceler-
+ates, while the changed matrix sizes can raise or lower the
+speed-up of quantised kernels. For example, on A10G with
+reduce-overhead compilation, 75% pruning reduces the pre-
+fill speed-up from int8 compute for CogACT but increases
+it for OpenVLA-OFT (Appendix Figure 11, Table 2).
+In the 194 compiled pruning–quantization configurations,
+measured latency exceeds the value implied by unchanged
+quantization percentage savings by more than 5.3% in 52,
+including 24 for OpenVLA-OFT on Thor. The largest dis-
+crepancy is 49%. Other configurations have lower measured
+latency than the assumption implies. In comparisons retain-
+ing individual token selectors, updating the affected-stage
+share while assuming the unpruned quantization speed-up
+still leaves measured latency up to about 39% above the
+implied value. Both the affected-stage share and quantiza-
+tion speed-up therefore matter (Appendix G). quantization
+should be evaluated at the retained token count and in the
+deployed execution mode.
+5.2
+Consequences for Latency Budgets
+A change in saving can determine whether a combination
+meets its inference-time budget. For CogACT with 75%
+pruning after max-autotune compilation on A10G, assuming
+unchanged eager millisecond savings gives 23.3 ms, below
+the 50 ms budget. The measured combination takes 64.1 ms
+and misses it. Assuming unchanged percentage savings
+gives 61.4 ms, also above the budget. On H100, compilation
+alone takes 21.5 ms and meets the budget without pruning.
+Pruning and quantization can change budget decisions too.
+For CogACT on A10G with int4 weights and 75% pruning
+in reduce-overhead mode, assuming unchanged quantiza-
+tion percentage savings gives 48.5 ms, within the 50 ms
+budget. The combination measures 59.3 ms and misses
+it. With 87.5% pruning in max-autotune mode, the same
+assumption gives 59.2 ms, above the budget, while the com-
+bination meets it at 49.2 ms. Using the same assumption
+would therefore lead to the wrong budget decision in both
+examples. Appendix Table 3 gives further examples from
+earlier measurements, and Appendix Table 15 gives the full
+budget comparison. These checks concern inference time.
+Section 6 adds reserves for preprocessing, communication,
+and scheduling.
+5.3
+Across Platforms
+We also examine whether a method’s measured speed-
+up persists across platforms. Among the selected model–
+method settings, none of the 14 work-removing comparisons
+changes from a speed-up to a slowdown across platforms,
+while 6 of the 21 kernel-replacing comparisons do. With
+matching PyTorch versions on H100 and A10G, the counts
+are 0 of 14 work-removing comparisons and 3 of 13 kernel-
+replacing comparisons. Host CPUs and other software com-
+ponents still differ, so these comparisons do not isolate GPU
+architecture. At 25% pruning, compiled π0.5 becomes faster
+
+
+===== PDF PAGE 9 =====
+Where Is VLA Inference Time Spent?
+0.1
+1
+10
+model latency / budget
+OpenVLA
+LLaVA-VLA
+CogACT
+OFT
+π0.5
+GR00T
+SmolVLA
+H100
+0.1
+1
+10
+model latency / budget
+A10G
+0.1
+1
+10
+model latency / budget
+Thor
+0.1
+1
+10
+model latency / budget
+RTX 4090
+eager
+selected execution mode
+pruning / quantisation choice
+model-only budget
+Figure 6. Measured model latency relative to the nominal budget,
+on a logarithmic axis. Circles show eager execution and squares
+the selected execution mode. Orange diamonds show one further
+pruning or quantization setting from Appendix Table 17, choosing
+pruning when both would qualify. Points are alternatives, not
+successive steps. Orange points are omitted when none is needed
+or none qualifies. All comparisons exclude deployment reserves.
+on the other tested platforms but slower on Thor. The Thor
+slowdown appears in two separate measurement jobs.
+These cases show that a later method’s benefit depends on
+how much of inference it can shorten and how efficiently
+the remaining work executes.
+6
+VLA-TRIAGE: GUIDELINES FOR
+STACKING OPTIMIZATIONS
+VLA-Triage is a set of guidelines based on the findings
+of Sections 4 and 5 that can be used by practitioners for
+deploying (or evaluating) their VLA optimizations.
+1. Set the budget. For deployment, reserve time for pre-
+processing, communication and scheduling delays within
+B:
+Bmodel = B −tpreproc −tcomm −tmargin.
+(3)
+Here Bmodel is the time left for model execution, and
+tmargin reserves time for scheduling delays and latency vari-
+ation. The examples below set tcomm = 0 and tmargin =
+0.05B. Tables that compare measured inference T with B
+rather than Bmodel exclude these reserves.
+2. Choose execution mode. Benchmark the supported exe-
+cution modes (eager, CUDA graphs, and compilation) and
+attention backends on the physical target. The attention
+backend belongs here because it is accuracy-neutral. In the
+recorded comparisons the best fused backend was never
+slower than unfused attention on any platform, whether the
+gain was marginal or substantial, and it lowers attention-
+heavy prefill, so step 2 selects a fused backend together with
+the execution mode. Select the fastest mode that satisfies
+platform memory and setup constraints (Section 4.1). Use
+its total latency T and stage timings for the checks in step
+3, because eager stage shares need not remain valid after
+compilation. If the selected mode alone meets Bmodel, skip
+steps 3 and 4 and go to step 5.
+3. Screen unviable candidates.
+• Weight-read screen. If reading mandatory weights
+alone takes longer than Bmodel, no faster kernel
+can make the candidate meet the budget under the
+same memory traffic. Let W 4
+p be the bytes of the
+vision-language-model weights read in forward pass p,
+counted at four bits, the lowest weight precision among
+the evaluated quantization schemes. This gives quanti-
+zation an optimistic reference, since higher-precision
+weights require at least as many bytes. These weights
+must be streamed from DRAM on every pass. Dividing
+their volume by datasheet memory bandwidth BWdata
+gives a lower bound on latency:
+Lw =
+P
+p W 4
+p
+BWdata
+.
+(4)
+If Lw > Bmodel, no pruning or quantization set-
+ting can meet the budget, since all of them still read
+these weights. Only candidates that remove reads, by
+caching weights or dropping layers or passes, remain,
+and they need their own bound.
+• Affected-stage screen. Each method can only shorten
+the stages it acts on. Pruning acts on prefill. Quanti-
+zation acts on the vision-language-model layers. Step
+reduction acts on the action loop of the flow models.
+Let Lm be the latency of method m at its strongest
+setting. For pruning this is inference with all visual
+tokens removed, which still runs the vision encoder,
+the text tokens and decoding. For step reduction it
+is inference with one denoising step, which still runs
+vision and prefill. No milder setting is faster, so Lm is
+a lower bound for method m alone. If Lm > Bmodel,
+skip m as a standalone candidate. A pair of methods
+acts on more stages than either method alone, so this
+screen does not exclude pairs.
+4. Test supported combinations.
+A pruning level is the percentage of visual tokens removed.
+Mild levels are tested first because they risk less accuracy. If
+the mode selected in step 2 is CUDA graphs, which largely
+preserve GPU work, eager pruning timings estimate which
+levels can meet the budget, through the percentage-saving
+assumption of Case 1 in Section 5.1. Select initial levels
+whose implied latency, T1T2/T0, is at most (1 + δ)Bmodel.
+In the recorded comparisons this estimate was usually above
+the measured latency under CUDA graphs, so a level whose
+estimate slightly exceeds the budget may still meet it. The
+allowance δ keeps such levels in the initial set. We use δ =
+5.3%, the largest eager baseline change observed during
+
+
+===== PDF PAGE 10 =====
+Where Is VLA Inference Time Spent?
+remeasurement (Section 3), and Appendix H tests other
+values.
+If the selected mode is compilation, eager timings cannot
+be used to skip evaluations, because Case 2 shows that their
+savings need not carry over. Measure pruning and step-
+reduction settings in the compiled mode, from the smallest
+change upwards.
+Quantization schemes are chosen based on hardware sup-
+port and task accuracy requirements. Measure them in the
+deployed mode at the retained token count, because pruning
+can increase or decrease their benefit (Case 3). If neither
+pruning nor quantization meets the budget alone, test pairs.
+5. Validate task performance. For each candidate meeting
+the latency budget, check success on the chosen benchmark
+and control stability in deployment. If either fails, return to
+step 4 to test further candidates, including further levels or
+pairs.
+Meeting the budget with headroom. For OpenVLA-OFT
+on the Thor, the budget is 150 ms. Reserving recorded serial
+preprocessing (7.1 ms) and 5% of B leaves 135.4 ms for
+model execution. Step 2 selects compilation, with a model
+latency of 152.6 ms (Figure 6). Removing 50% of visual
+tokens drops model time to 97.6 ms. Pruning alone therefore
+meets the latency budget, so the next step is task validation
+rather than adding quantization.
+A combination that fails once reserves are included. For
+CogACT on A10G, the 50 ms budget leaves only 40.5 ms
+for inference after 7.0 ms of serial preprocessing and a 5%
+reserve. Max-autotune takes 97.5 ms. Prefill accounts for
+72.3% of that time, enough that the affected-stage screen
+does not rule out pruning alone. Removing 75% of visual
+tokens takes 64.1 ms, and int8 compute alone takes 67.0 ms.
+Together they take 49.6 ms. Although the pair meets the
+inference-only 50 ms comparison, it exceeds the time avail-
+able in deployment. The fastest recorded setting, 87.5%
+pruning with int8 compute, still takes 46.4 ms. None of
+the recorded settings meets this deployment budget, so us-
+ing one would require a longer control period. Appendix
+Table 17 reports the other cases with and without reserves.
+Spare latency can support batching or a higher control rate,
+subject to renewed latency and control checks (Appendix
+Table 10).
+7
+RELATED WORK
+Latency predictors and tensor compilers already account
+for operator fusion and shape-dependent kernel selec-
+tion (Zhang et al., 2021; Wang et al., 2020; Chen et al.,
+2018; Zheng et al., 2020), so a saving measured in one
+execution mode is known not to transfer to another. VLA
+acceleration papers usually do not report the mode. We
+audit 25 VLA acceleration papers (Appendix E). Only one
+states the execution mode of both baseline and the method.
+None of the token-pruning, reuse, merging, or sparsification
+entries do, and only one of them identifies its attention back-
+end. Readers therefore cannot check whether a reported
+saving applies to their execution mode.
+VLA-Perf (Jiang et al., 2026b) models architectural and
+deployment choices with an analytical roofline to estimate
+ideal compute and memory bounds. The XPU study (Zhou
+et al., 2026) benchmarks VLAs across GPUs, an Intel XPU
+and Ascend NPUs, measuring compilation and a few method
+pairs, without testing methods against latency budgets. Jung
+et al. (2026) characterise stage balance on an RTX 4090 and
+two Jetson SoCs and compare per-stage compilation with
+eager execution, but compilation is the only model-level
+optimization they measure.
+Our paired measurements track how a method’s benefit
+varies across models and GPU-host systems, and how an
+earlier optimization changes a later method’s saving. We
+examine graphs before pruning, compilation before pruning
+or step reduction, and pruning before quantization, then test
+how the differences affect latency-budget decisions.
+8
+CONCLUSION
+A VLA optimization’s benefit depends on the model, GPU-
+host platform and methods already applied. Across seven
+VLAs and four platforms, our measurements show how CPU
+launch costs, memory costs and kernel efficiency change the
+opportunity for optimization. Compilation changes pruning
+and step-reduction savings, while pruning changes quanti-
+zation benefits. VLA-Triage formalizes these findings into
+guidelines for selecting an execution mode, checking fea-
+sibility, and validating combinations under a deployment
+latency budget. The resulting guidance identifies when
+standalone measurements remain informative and when the
+combined execution must be measured.
+REFERENCES
+Akbari, A., Akbari, A., Eskandar, M., Tan, Q., Chen,
+Y., Luo, J., Pangaribuan, B., Zhang, L., Dy, J., Yuan,
+G., et al. Actquant: Sub-4-bit action-guided quantiza-
+tion for vision-language-action models. arXiv preprint
+arXiv:2605.24011, 2026.
+Ansel, J., Yang, E., He, H., Gimelshein, N., Jain, A., Vozne-
+sensky, M., Bao, B., Bell, P., Berard, D., and Burovski,
+E. P. 2: Faster machine learning through dynamic python
+bytecode transformation and graph compilation; 2024.
+Google Scholar, pp. 929–947.
+Bjorck, J., Casta˜neda, F., Cherniadev, N., Da, X., Ding, R.,
+Fan, L., Fang, Y., Fox, D., Hu, F., Huang, S., et al. Gr00t
+
+
+===== PDF PAGE 11 =====
+Where Is VLA Inference Time Spent?
+n1: An open foundation model for generalist humanoid
+robots. arXiv preprint arXiv:2503.14734, 2025.
+Black, K., Galliker, M., and Levine, S. Real-time execution
+of action chunking flow policies. Advances in Neural
+Information Processing Systems, 38:33383–33407, 2026.
+Cadene, R., Alibert, S., Capuano, F., Aractingi, M., Zouitine,
+A., Kooijmans, P., Choghari, J., Russi, M., Pascal, C.,
+Palma, S., et al. Lerobot: An open-source library for
+end-to-end robot learning. In International Conference
+on Learning Representations, volume 2026, pp. 122398–
+122417, 2026.
+Chen, L., Zhao, H., Liu, T., Bai, S., Lin, J., Zhou, C., and
+Chang, B.
+An image is worth 1/2 tokens after layer
+2: Plug-and-play inference acceleration for large vision-
+language models. In European Conference on Computer
+Vision, pp. 19–35. Springer, 2024.
+Chen, T., Moreau, T., Jiang, Z., Zheng, L., Yan, E., Shen, H.,
+Cowan, M., Wang, L., Hu, Y., Ceze, L., et al. {TVM}: An
+automated {End-to-End} optimizing compiler for deep
+learning. In 13th USENIX symposium on operating sys-
+tems design and implementation (OSDI 18), pp. 578–594,
+2018.
+Cheng, J., Li, W., Wang, H., Wang, G., Zhang, Y., Tang, X.,
+Wu, J., Chen, X., Liu, Y., and Zhang, W. Training-free
+interaction-aligned visual token pruning for efficient em-
+bodied manipulation. arXiv preprint arXiv:2603.22991,
+2026.
+Dao, T. Flashattention-2: Faster attention with better paral-
+lelism and work partitioning. In International Conference
+on Learning Representations, volume 2024, pp. 35549–
+35562, 2024.
+Fang, H., Liu, Y., Du, Y., Du, L., and Yang, H. Sqap-vla:
+A synergistic quantization-aware pruning framework for
+high-performance vision-language-action models. arXiv
+preprint arXiv:2509.09090, 2025.
+FlashInfer Developers. FlashInfer: Kernel library for LLM
+serving. Software repository, 2026. URL https://
+github.com/flashinfer-ai/flashinfer.
+Frantar, E., Castro, R. L., Chen, J., Hoefler, T., and Alis-
+tarh, D. Marlin: Mixed-precision auto-regressive parallel
+inference on large language models. In Proceedings of
+the 30th ACM SIGPLAN Annual Symposium on Princi-
+ples and Practice of Parallel Programming, pp. 239–251,
+2025.
+GemLite Developers.
+GemLite: Low-bit matrix multi-
+plication kernels.
+Software repository, 2026.
+URL
+https://github.com/mobiusml/gemlite.
+Intelligence, P., Black, K., Brown, N., Darpinian, J., Dha-
+balia, K., Driess, D., Esmail, A., Equi, M., Finn, C.,
+Fusai, N., et al.
+pi 0.5:
+A vision-language-action
+model with open-world generalization. arXiv preprint
+arXiv:2504.16054, 2025.
+Jiang, T., Jiang, X., Ma, Y., Wen, X., Li, B., Zhan, K.,
+Jia, P., Liu, Y., Sun, S., and Lang, X. The better you
+learn, the smarter you prune: Towards efficient vision-
+language-action models via differentiable token pruning.
+In 2026 IEEE International Conference on Robotics and
+Automation (ICRA), pp. 20645–20652. IEEE, 2026a.
+Jiang, W., Clemons, J., Sankaralingam, K., and Kozyrakis,
+C.
+How fast can i run my vla?
+demystifying vla
+inference performance with vla-perf.
+arXiv preprint
+arXiv:2602.18397, 2026b.
+Jung, S., Moon, S., Jeong, J., Lee, J., and Huh, J. Be-
+yond llm serving: Characterizing vision-language-action
+workloads for embodied ai system design. arXiv preprint
+arXiv:2610.05062, 2026.
+Kim, M. J., Pertsch, K., Karamcheti, S., Xiao, T., Balakr-
+ishna, A., Nair, S., Rafailov, R., Foster, E., Lam, G., San-
+keti, P., et al. Openvla: An open-source vision-language-
+action model. arXiv preprint arXiv:2406.09246, 2024.
+Kim, M. J., Finn, C., and Liang, P. Fine-tuning vision-
+language-action models: Optimizing speed and success.
+arXiv preprint arXiv:2502.19645, 2025.
+Li, Q., Liang, Y., Wang, Z., Luo, L., Chen, X., Liao, M.,
+Wei, F., Deng, Y., Xu, S., Zhang, Y., et al. Cogact: A
+foundational vision-language-action model for synergiz-
+ing cognition and action in robotic manipulation. arXiv
+preprint arXiv:2411.19650, 2024.
+Li, W., Zhang, R., Shao, R., He, J., and Nie, L. Cogvla:
+Cognition-aligned vision-language-action models via
+instruction-driven routing & sparsification. Advances
+in neural information processing systems, 38:137646–
+137675, 2026a.
+Li, Y., Meng, Y., Sun, Z., Ji, K., Tang, C., Fan, J., Ma, X.,
+Xia, S.-T., Wang, Z., and Zhu, W. Sp-vla: A joint model
+scheduling and token pruning approach for vla model
+acceleration. In The Fourteenth International Conference
+on Learning Representations, 2025.
+Li, Y., Ma, L., Ding, H., and Zhu, L.
+Depthcache:
+Depth-guided training-free visual token merging for
+vision-language-action model inference. arXiv preprint
+arXiv:2603.10469, 2026b.
+Lipman, Y., Chen, R. T., Ben-Hamu, H., Nickel, M., and
+Le, M. Flow matching for generative modeling. arXiv
+preprint arXiv:2210.02747, 2022.
+
+
+===== PDF PAGE 12 =====
+Where Is VLA Inference Time Spent?
+Liu, Z., Chen, Y., Cai, H., Lin, T., Yang, S., Liu, Z., and
+Zhao, B. Bridging the semantic-action gap in visual
+token pruning for efficient vla inference. arXiv preprint
+arXiv:2511.16449, 2025.
+Luan, W., Li, J., Zhao, W., Zhang, W., Wu, T., and Ma, R.
+Snapflow: One-step action generation for flow-matching
+vlas via progressive self-distillation.
+arXiv preprint
+arXiv:2604.05656, 2026.
+NVIDIA.
+CUDA graphs.
+CUDA Programming
+Guide,
+2026a.
+URL https://docs.nvidia.
+com/cuda/cuda-programming-guide/
+04-special-topics/cuda-graphs.html.
+NVIDIA. CUTLASS: CUDA templates for linear algebra
+subroutines. Software repository, 2026b. URL https:
+//github.com/NVIDIA/cutlass.
+Park, S., Kim, H., Jeon, W., Yang, J., Jeon, B., Oh,
+Y., and Choi, J. Quantization-aware imitation-learning
+for resource-efficient robotic control.
+arXiv preprint
+arXiv:2412.01034, 2024.
+Pei, X., Chen, Y., Xu, S., Wang, Y., Shi, Y., and Xu,
+C. Action-aware dynamic pruning for efficient vision-
+language-action manipulation. In International Confer-
+ence on Learning Representations, volume 2026, pp.
+10832–10851, 2026.
+Shukor, M., Aubakirova, D., Capuano, F., Kooijmans, P.,
+Palma, S., Zouitine, A., Aractingi, M., Pascal, C., Russi,
+M., Marafioti, A., et al. Smolvla: A vision-language-
+action model for affordable and efficient robotics. arXiv
+preprint arXiv:2506.01844, 2025.
+Song, J., Meng, C., and Ermon, S. Denoising diffusion
+implicit models. arXiv preprint arXiv:2010.02502, 2020.
+Song, W., Chen, J., Ding, P., Zhao, H., Zhao, W., Zhong, Z.,
+Ge, Z., Li, Z., Wang, D., Wang, L., et al. Pd-vla: Acceler-
+ating vision-language-action model integrated with action
+chunking via parallel decoding. In 2025 IEEE/RSJ Inter-
+national Conference on Intelligent Robots and Systems
+(IROS), pp. 13162–13169. IEEE, 2025.
+Song, W., Chen, J., Sun, X., Lei, H., Qin, Y., Zhao, W.,
+Ding, P., Zhao, H., Wang, T., Hou, P., et al. Rethinking
+the practicality of vision-language-action model: A com-
+prehensive benchmark and an improved baseline. arXiv
+preprint arXiv:2602.22663, 2026.
+Tan, X., Yang, Y., Ye, P., Zheng, J., Bai, B., Wang, X.,
+Hao, J., and Chen, T. Think twice, act once: Token-
+aware compression and action reuse for efficient infer-
+ence in vision-language-action models. arXiv preprint
+arXiv:2505.21200, 2025.
+Tang, Z., Chen, X., Rao, W., Li, X., Tan, W., Wang, Y., Shi,
+X., and Zhao, X. Fewer steps, better actions: Rethinking
+flow-matching inference for vla policies. arXiv preprint
+arXiv:2609.21216, 2026.
+torchao maintainers and contributors. torchao: PyTorch-
+native quantization and sparsity for training and inference.
+https://github.com/pytorch/ao, 2024.
+Wang, H., Wu, Z., Liu, Z., Cai, H., Zhu, L., Gan, C., and
+Han, S. Hat: Hardware-aware transformers for efficient
+natural language processing. In Proceedings of the 58th
+Annual Meeting of the Association for Computational
+Linguistics, pp. 7675–7688, 2020.
+Wang, H., Xiong, C., Wang, R., and Chen, X. Bitvla: 1-bit
+vision-language-action models for robotics manipulation.
+arXiv preprint arXiv:2506.07530, 2025a.
+Wang, H., Xu, J., Xiang, Y., Pan, J., Zhou, Y., Li, Y.-L., and
+Dai, G. Specprune-vla: Accelerating vision-language-
+action models via action-aware self-speculative pruning.
+arXiv preprint arXiv:2509.05614, 2025b.
+Wang, S., Yu, R., Yuan, Z., Yu, C., Gao, F., Wang, Y.,
+and Wong, D. F. Spec-vla: speculative decoding for
+vision-language-action models with relaxed acceptance.
+In Proceedings of the 2025 Conference on Empirical
+Methods in Natural Language Processing, pp. 26916–
+26928, 2025c.
+Wang, Y., Ding, P., Li, L., Cui, C., Ge, Z., Tong, X., Song,
+W., Zhao, H., Zhao, W., Hou, P., et al. Vla-adapter: An
+effective paradigm for tiny-scale vision-language-action
+model. In Proceedings of the AAAI conference on artifi-
+cial intelligence, volume 40, pp. 18638–18646, 2026.
+Wen, J., Zhu, Y., Li, J., Zhu, M., Tang, Z., Wu, K., Xu, Z.,
+Liu, N., Cheng, R., Shen, C., et al. Tinyvla: toward fast,
+data-efficient vision-language-action models for robotic
+manipulation. IEEE Robotics and Automation Letters, 10
+(4):3988–3995, 2025.
+Williams, S., Waterman, A., and Patterson, D. Roofline:
+an insightful visual performance model for multicore
+architectures. Communications of the ACM, 52(4):65–76,
+2009.
+Xu, S., Wang, Y., Xia, C., Zhu, D., Huang, T., and Xu, C.
+Vla-cache: Efficient vision-language-action manipulation
+via adaptive token caching. Advances in Neural Informa-
+tion Processing Systems, 38:164448–164473, 2026a.
+Xu, Y., Yang, Y., Fan, Z., Liu, Y., Li, Y., Li, B., and
+Zhang, Z. Qvla: Not all channels are equal in vision-
+language-action model’s quantization. arXiv preprint
+arXiv:2602.03782, 2026b.
+
+
+===== PDF PAGE 13 =====
+Where Is VLA Inference Time Spent?
+Yang, Y., Wang, Y., Wen, Z., Zhongwei, L., Zou, C., Zhang,
+Z., Wen, C., and Zhang, L. Efficientvla: Training-free
+acceleration and compression for vision-language-action
+models.
+Advances in Neural Information Processing
+Systems, 38:40891–40914, 2026.
+Ye, Y., Ma, J., Cen, J., and Lu, Z. Token expand-merge:
+Training-free token compression for vision-language-
+action models. IEEE Robotics and Automation Letters,
+2026.
+Yue, Y., Wang, Y., Kang, B., Han, Y., Wang, S., Song, S.,
+Feng, J., and Huang, G. Deer-vla: Dynamic inference
+of multimodal large language models for efficient robot
+execution. Advances in Neural Information Processing
+Systems, 37:56619–56643, 2024.
+Zhang, L. L., Han, S., Wei, J., Zheng, N., Cao, T., Yang,
+Y., and Liu, Y. Nn-meter: Towards accurate latency pre-
+diction of deep-learning model inference on diverse edge
+devices. In Proceedings of the 19th Annual International
+Conference on Mobile Systems, Applications, and Ser-
+vices, pp. 81–93, 2021.
+Zhang, R., Dong, M., Zhang, Y., Heng, L., Chi, X., Dai,
+G., Du, L., Wang, D., Du, Y., and Zhang, S. Mole-vla:
+Dynamic layer-skipping vision language action model
+via mixture-of-layers for efficient robot manipulation. In
+Proceedings of the AAAI Conference on Artificial Intelli-
+gence, volume 40, pp. 18764–18772, 2026.
+Zheng, L., Jia, C., Sun, M., Wu, Z., Yu, C. H., Haj-Ali, A.,
+Wang, Y., Yang, J., Zhuo, D., Sen, K., et al. Ansor: Gen-
+erating {High-Performance} tensor programs for deep
+learning. In 14th USENIX symposium on operating sys-
+tems design and implementation (OSDI 20), pp. 863–879,
+2020.
+Zhou, K., Chen, Q., Peng, D., Li, Z., Li, X., and Gu, J. Char-
+acterizing vision-language-action models across xpus:
+Constraints and acceleration for on-robot deployment.
+arXiv preprint arXiv:2604.24447, 2026.
+Zitkovich, B. et al. RT-2: Vision-language-action models
+transfer web knowledge to robotic control. In 7th Annual
+Conference on Robot Learning, 2023. URL https:
+//openreview.net/forum?id=XMQgwiJ7KSX.
+A
+RUNTIME VALIDATION
+CogACT’s sampler for CUDA graphs.
+The released
+DDIM sampler constructs its step schedule on the CPU
+during each step, preventing this loop from being recorded
+as a CUDA graph. Our replacement precomputes the same
+schedule. Across five seeds, the maximum absolute differ-
+ence between its actions and those of the released loop is
+1.2 × 10−6 in fp32 on CPU, using identical weights, noise
+and conditioning inputs.
+Token layouts.
+We check that the expected input se-
+quence for each model: 291 tokens for OpenVLA, 605
+for OpenVLA-OFT (including 56 action slots), 276 for Co-
+gACT (including the cognition token), and 633 for LLaVA-
+VLA. We also check LLaVA-VLA’s token IDs against its
+released server using the same instruction.
+Scheduler replay.
+We simulate LeRobot’s asynchronous
+action queue, which the robot drains at the control rate
+while the policy refills it with each inference, to compute
+how often a given inference time leaves the robot with no
+action to execute.
+B
+RUNTIMES, SOFTWARE AND
+MEASUREMENT CHECKS
+Timing begins with preprocessed camera frames and ends
+with actions, excluding CPU image preprocessing. CUDA
+events placed between modules divide inference into stages:
+host-to-device copy, vision encoder, projector, token selec-
+tion where pruning is enabled, language-model prefill, then
+decoding for OpenVLA and LLaVA-VLA, the action head
+for OpenVLA-OFT and CogACT, or the denoising loop for
+the flow models, and postprocessing. Each stage time is
+the elapsed time between its two events on the GPU stream.
+Compilation uses torch.compile (Ansel et al.), and
+quantisation uses torchao (torchao maintainers and contrib-
+utors, 2024). Only the language-model linear layers of the
+Llama-based models are quantised. For each quantisation
+scheme and platform, we time the available library imple-
+mentations and select the fastest one whose output error
+is within 1.25 times the smallest error measured for that
+quantisation scheme (Table 9).
+On x86 platforms, the Llama-based models and π0.5 gener-
+ally use PyTorch 2.7.1. The exceptions are quantised runs
+and compilation variants of the Llama-based models on the
+H100 and A10G, which use PyTorch 2.10 with torchao 0.13.
+The Thor uses this stack throughout. GR00T and SmolVLA
+use PyTorch 2.11 on x86 platforms and 2.10 on the Thor
+(Table 7). We do not report quantisation schemes on the
+RTX 4090.
+Timing repeatability.
+When processing one request at a
+time, latency can depend on which CPU core launches GPU
+work. The protocol therefore pins the issuing thread to one
+core (Section 3). With pinning, OpenVLA’s eager rounds
+agree within 2.1%. Across identical configurations mea-
+sured in separate jobs days apart, the median relative latency
+difference is 0.2% under CUDA graphs and 1.4% in eager
+execution. The 5.3% reporting cutoff is the largest eager
+
+
+===== PDF PAGE 14 =====
+Where Is VLA Inference Time Spent?
+baseline change observed when remeasuring the RTX 4090
+at the end of its campaign. CUDA-graph latencies measured
+under the two software stacks in Table 7 agree within 4 ms.
+Recalculating each interaction example in Section 5 using
+every pairing of recorded baseline and optimized round me-
+dians preserves the reported direction. OpenVLA-OFT’s
+increase in pruning saving under CUDA graphs on the Thor
+remains positive in every pairing.
+Profiler cross-check.
+We compare kernel busy time from
+our CUPTI profiler with Nsight Systems, expressing dif-
+ferences relative to the CUPTI value. The differences are
+at most 0.12% on A10G and 2.1% under compilation and
+CUDA graphs on H100. For eager H100 runs, Nsight re-
+ports 4.7–12.2% more busy time and longer durations for
+short kernels. On Thor, the differences range from 0.8% to
+2.1%, and both profilers give the same ordering for all 12
+checked configurations.
+C
+ADDITIONAL MEASUREMENTS
+Measured stage shares.
+Figure 7 shows that decoding
+dominates OpenVLA and LLaVA-VLA. CogACT shifts
+from a larger action-head share on H100 to a larger pre-
+fill share on A10G, changing how much time pruning can
+remove. Vision includes projection; other includes input
+transfer, postprocessing and unassigned time.
+Reference costs and time outside kernels.
+Figure 8 inter-
+prets stage time using roofline reference costs and estimated
+removable time. For the Llama-based models, removable
+time is the measured CUDA graph saving. For flow models,
+linear fits over denoising-step counts estimate time per step
+and time outside the loop (Figure 13). Eager-to-compiled
+differences supply the removable-time estimate, allocated
+between vision and prefill in proportion to their eager times.
+For GR00T and SmolVLA, the removable-time estimate
+also includes estimated time outside kernels. These alloca-
+tions do not isolate CPU waiting.
+In 6 of 84 bars, the estimated removable time is reduced
+so that it and the reference fit within measured stage time.
+The reductions range from 0.29 to 5.02 ms, or 1.6–23.4%
+of stage time. No unscaled roofline reference exceeds mea-
+sured stage time. Figure 9 separately compares execution-
+mode savings with the estimated fraction of eager time
+outside kernels.
+Weight-read screen.
+Table 17 and the budget-sensitivity
+check in Appendix H compare Lw of Equation (4) with
+the nominal budget B, whereas deployment screening uses
+Bmodel after reserves. The screen assumes that each counted
+weight is read from DRAM once per pass. Datasheet band-
+width exceeds the measured bandwidth on every platform,
+giving a lower transfer-time reference. Exclusion remains
+conditional on these mandatory reads. Counting the vision
+encoder at 4 bits also covers methods that quantize it, al-
+though our measurements quantize only language-model
+layers.
+Token count and optimization interactions.
+Figures 10
+and 11 show how token count changes prefill latency and
+quantization speed-up. Points sharing the 7B Llama ar-
+chitecture contribute to the same platform curve in Fig-
+ure 10. Some points slow down as tokens are removed; the
+plot does not isolate the responsible kernels. For the int8
+comparison, bf16 and int8 use the same pruning level and
+reduce-overhead compilation. The first three layers retain
+the original token count, so the post-pruning count does not
+describe the complete prefill workload.
+Tables 2 and 3 retain earlier measurement jobs; the later
+reuse census (Appendix G) repeats measurements and av-
+erages paired token selectors. For CogACT on A10G, the
+reduce-overhead baseline is 140.3 ms in the earlier table
+and 140.2 ms in the census. The body’s examples use max-
+autotune rather than reduce-overhead compilation. In Ta-
+ble 2, share is bf16 prefill time divided by full bf16 inference
+time, speed-up is bf16 divided by int8 prefill time, and sav-
+ing is the percentage of whole-inference time removed by
+int8.
+The upper block of Table 3 applies CUDA graphs before
+pruning (with compilation for π0.5). The lower block applies
+quantization after pruning under reduce-overhead compila-
+tion.
+Compilation and memory costs.
+Panel (a) of Figure 4 in
+the main paper distinguishes latency speed-up (bar height)
+from kernel-count reduction (bar label). Fusion reduces
+kernel counts by 1.9–2.8 times.
+Figure 12 expands the memory measurements by platform.
+Each batch size and retained-token count needs its own
+CUDA graph and reserved memory pool. Four pruning-
+level graphs held at once at batch eight exceed 24 GB for
+OpenVLA-OFT and LLaVA-VLA. The hatched portions
+are additional allocator memory needed during setup; the
+gray portions estimate memory outside PyTorch’s allocator
+from process usage. Signed labels show the memory differ-
+ence from eager execution during inference. They include
+estimated memory outside PyTorch’s allocator but exclude
+the temporary setup increment.
+Denoising and other execution costs.
+Figure 13 shows
+how inference latency changes with denoising-step count.
+Compilation reduces the slope for π0.5 and SmolVLA, leav-
+ing less time to save by removing steps. GR00T on Thor
+shows the reverse. Table 4 summarizes linear fits: the slope
+
+
+===== PDF PAGE 15 =====
+Where Is VLA Inference Time Spent?
+Figure 7. Eager inference by stage across models and platforms. Stacked bars show stage shares; labels give whole-inference latency in
+milliseconds. Dark bars show latency under CUDA graphs, including compilation for π0.5, relative to the eager total.
+Table 2. Earlier A10G int8-compute measurements under reduce-overhead compilation, CUDA graphs and FlashAttention-2. These differ
+from the max-autotune examples in the body. Share is bf16 prefill time divided by total bf16 inference time. Speed-up is bf16 divided
+by int8 prefill time. Saving is the percentage of full inference time removed by int8 at that pruning level. These rows retain an earlier
+measurement job, rather than the independent later census jobs.
+Model
+pruned (%)
+bf16 / int8 prefill (ms)
+prefill share (%)
+prefill speed-up
+inference saving (%)
+OpenVLA-OFT
+0
+141.2 / 83.6
+85.0
+1.69
+34.6
+OpenVLA-OFT
+75
+88.0 / 40.2
+78.0
+2.19
+42.3
+CogACT
+0
+113.8 / 40.2
+81.1
+2.83
+52.4
+CogACT
+75
+43.7 / 22.9
+62.3
+1.91
+29.5
+is time per step and the intercept is time outside the loop.
+The lines in the figure connect measurements rather than
+showing the fits.
+Stage, selection and setup costs.
+Table 4 also reports
+Llama-2-7B prefill and decode costs under CUDA graphs.
+Its compiled decode row uses max-autotune on PyTorch
+2.10 and torchao 0.13.
+Table 5 shows token-selection overhead. Standard FastV
+requires unfused attention to obtain attention weights; the
+fused scoring implementation retains the fused attention
+path.
+Table 6 reports startup from a loaded model through its first
+inference. We report the longest observed startup, but prior
+compiler-cache reuse can still shorten it. Eager startup takes
+0.3–5.2 seconds.
+Table 6. Time from an already loaded model to completion of the
+first inference, in seconds, for one bf16 request. Columns show
+CUDA graph setup (graphs), compilation with CUDA graphs
+(comp.), and max-autotune with CUDA graphs (m.-a.). Flow-
+model runtimes combine CUDA graphs and compilation. Each
+entry gives the longest observed startup because cached compiler
+results may shorten later runs. A dagger marks a preceding com-
+pilation of the same model on the same host, so startup without
+cached results could be longer. RTX 4090 used a different compi-
+lation mode and is omitted. Eager startup takes 0.3–5.2 seconds.
+Model
+H100
+A10G
+Thor
+graphs
+comp.
+m.-a.
+graphs
+comp.
+m.-a.
+graphs
+comp.
+m.-a.
+OpenVLA
+1.7
+31
+41
+4.7
+54
+73
+2.0
+48
+68
+OpenVLA-OFT
+2.2
+40
+58
+3.4
+69
+101
+0.8
+67
+94
+LLaVA-VLA
+4.2
+37
+52
+8.0
+65
+89
+10
+63
+92
+CogACT
+0.8
+6.8
+43
+1.2
+52
+74
+0.6
+49
+67
+π0.5
+na
+80
+139
+–
+120
+216
+–
+29†
+181
+GR00T N1.7
+–
+8.3†
+–
+–
+93
+–
+–
+105
+–
+SmolVLA
+–
+7.9†
+–
+–
+10†
+–
+–
+39
+–
+Table 7 documents hardware and software. Its eager infer-
+
+
+===== PDF PAGE 16 =====
+Where Is VLA Inference Time Spent?
+Table 3. Earlier four-latency comparisons, in milliseconds. T0 is the baseline, T1 and T2 apply the first and second method alone, and
+T12 applies both. The upper group adds CUDA graphs before pruning (with compilation for π0.5), and the lower adds quantisation after
+pruning under reduce-overhead compilation. All rows remove 75% of visual tokens. Savings are milliseconds removed by the second
+method before / after the first. FP8s means static FP8, int8c int8 compute, and int4w int4 weights. Bold marks T12 values meeting B
+before deployment reserves. Measurement provenance is explained in Appendix C.
+Model
+platform
+quant.
+T0
+T1
+T2
+T12
+savings before / after
+budget
+Graphs before pruning
+OpenVLA-OFT
+H100
+–
+42.44
+33.94
+31.86
+22.74
+10.58 / 11.19
+150
+OpenVLA-OFT
+A10G
+–
+204.96
+187.67
+138.57
+121.26
+66.39 / 66.41
+150
+OpenVLA-OFT
+Thor
+–
+180.57
+176.66
+113.21
+109.33
+67.36 / 67.34
+150
+OpenVLA-OFT
+RTX 4090
+–
+101.78
+77.87
+67.90
+44.03
+33.88 / 33.85
+150
+CogACT
+H100
+–
+50.75
+27.79
+47.30
+23.92
+3.44 / 3.87
+50
+CogACT
+A10G
+–
+202.95
+148.73
+129.04
+74.93
+73.91 / 73.80
+50
+CogACT
+Thor
+–
+134.43
+111.77
+119.61
+97.68
+14.81 / 14.09
+50
+CogACT
+RTX 4090
+–
+106.59
+50.53
+96.16
+36.11
+10.43 / 14.42
+50
+OpenVLA
+H100
+–
+103.81
+75.02
+98.31
+68.80
+5.51 / 6.22
+50
+OpenVLA
+A10G
+–
+349.07
+332.36
+273.79
+255.00
+75.28 / 77.36
+50
+OpenVLA
+Thor
+–
+444.80
+444.60
+429.73
+426.33
+15.07 / 18.28
+50
+OpenVLA
+RTX 4090
+–
+210.63
+142.40
+200.02
+126.08
+10.61 / 16.32
+50
+LLaVA-VLA
+H100
+–
+483.58
+385.16
+473.32
+345.36
+10.27 / 39.79
+100
+LLaVA-VLA
+A10G
+–
+1423.99
+1394.45
+1328.20
+1282.66
+95.79 / 111.79
+100
+LLaVA-VLA
+Thor
+–
+2253.42
+2283.09
+2155.74
+2150.77
+97.68 / 132.33
+100
+LLaVA-VLA
+RTX 4090
+–
+998.24
+695.45
+966.19
+635.89
+32.05 / 59.56
+100
+π0.5
+H100
+–
+111.63
+33.99
+113.51
+30.69
+-1.88 / 3.30
+200
+π0.5
+A10G
+–
+323.80
+116.61
+309.34
+94.06
+14.46 / 22.55
+200
+π0.5
+Thor
+–
+207.73
+116.11
+199.19
+104.01
+8.54 / 12.10
+200
+π0.5
+RTX 4090
+–
+249.99
+55.49
+250.75
+46.23
+-0.75 / 9.26
+200
+Pruning before quantisation
+OpenVLA-OFT
+H100
+FP8s
+26.89
+16.93
+18.43
+13.09
+8.46 / 3.84
+150
+OpenVLA-OFT
+A10G
+int8c
+166.02
+112.87
+108.58
+65.13
+57.44 / 47.74
+150
+OpenVLA-OFT
+Thor
+FP8s
+152.56
+92.37
+90.79
+62.68
+61.76 / 29.69
+150
+CogACT
+H100
+FP8s
+21.42
+17.51
+18.37
+15.94
+3.06 / 1.57
+50
+CogACT
+A10G
+int8c
+140.32
+70.17
+66.78
+49.45
+73.54 / 20.73
+50
+CogACT
+Thor
+FP8s
+95.82
+89.91
+67.91
+61.43
+27.91 / 28.48
+50
+OpenVLA
+H100
+FP8s
+53.04
+46.69
+36.95
+34.71
+16.09 / 11.98
+50
+OpenVLA
+A10G
+int4w
+311.57
+238.33
+143.28
+102.13
+168.28 / 136.20
+50
+OpenVLA
+Thor
+int4w
+418.93
+408.31
+158.06
+133.43
+260.88 / 274.88
+50
+LLaVA-VLA
+H100
+FP8s
+273.09
+235.87
+187.58
+169.10
+85.51 / 66.77
+100
+LLaVA-VLA
+A10G
+int4w
+1297.30
+1200.99
+528.91
+407.19
+768.39 / 793.80
+100
+LLaVA-VLA
+Thor
+int4w
+2188.98
+2086.57
+740.27
+653.36
+1448.71 / 1433.21
+100
+
+
+===== PDF PAGE 17 =====
+Where Is VLA Inference Time Spent?
+Figure 8. Stage-time interpretation across seven VLAs and four platforms. Gray shows measured CUDA graph savings; hatched gray
+shows estimated removable time for flow models. Orange and blue are compute and memory reference costs; yellow is unexplained time.
+Allocation and clipping are described in the text. These portions do not establish measured bottlenecks.
+Figure 9. Execution-mode savings versus estimated eager time out-
+side kernels, I/T. Circles use CUDA graphs alone; squares com-
+bine graphs with compilation. The dashed line marks equality.
+Time outside kernels combines unprofiled latency with a separate
+CUPTI trace.
+ence time per kernel divides total unprofiled time by kernel
+count for models with estimated time outside kernels above
+40%. This is not a direct CPU-time measurement.
+Quantization implementations.
+Table 8 compares quan-
+tization with bf16 under reduce-overhead compilation.
+Weight-only schemes retain bf16 activations. Dynamic FP8
+scales activations during inference; static FP8 uses scales
+calibrated beforehand. FP8 needs hardware support absent
+on A10G, and NVFP4 is evaluated on Thor. In the table, ac-
+tion denotes OpenVLA’s decode loop or OpenVLA-OFT’s
+Figure 10. Prefill latency versus tokens remaining after layer-3
+pruning in the shared 7B Llama architecture. Solid: CUDA graphs
+with FlashAttention-2; dashed: eager FlashAttention-2; dotted:
+eager unfused attention. The latency axis is logarithmic. Lines
+connect measurements.
+action head.
+Table 9 lists the implementations selected using the speed
+and error criterion in Appendix B. The survey averages
+prefill results at two token counts, 291 and 605. Its speed-up
+need not match the whole-prefill result for an individual
+model.
+Gemlite is a Triton kernel library (GemLite Developers,
+2026) and tinygemm an int4 kernel, both accessed through
+torchao (torchao maintainers and contributors, 2024). Mar-
+
+
+===== PDF PAGE 18 =====
+Where Is VLA Inference Time Spent?
+Figure 11. Int8 prefill speed-up on A10G at matching pruning lev-
+els under reduce-overhead compilation. Earlier layers retain the
+original token count. Lines connect bf16/int8 comparisons.
+Table 4. Time costs in milliseconds for one request at a time. A
+straight line through latency at the measured denoising step counts
+gives time per step as its slope and time outside the loop as its
+intercept. Entries show eager / compiled execution with graphs.
+Llama-2-7B prefill time per 100 tokens and decoding time per
+token are measured under graphs. The compiled decode row is
+OpenVLA’s decode time per generated token under max-autotune
+with PyTorch 2.10 and torchao 0.13 on each platform, unmeasured
+on the RTX 4090.
+H100
+A10G
+Thor
+RTX 4090
+π0.5, one step
+8.6 / 1.9
+21 / 4.3
+14 / 6.1
+19 / 2.3
+rest of the inference
+26 / 15
+105 / 74
+73 / 56
+61 / 32
+SmolVLA, one step
+18 / 2.8
+40 / 3.9
+27 / 3.7
+37 / 2.6
+rest of the inference
+27 / 26
+65 / 65
+46 / 45
+55 / 55
+GR00T N1.7, one step
+12 / 5.1
+27 / 21
+14 / 27
+27 / 8.3
+rest of the inference
+24 / 24
+66 / 68
+97 / 80
+52 / 51
+Llama-2-7B, 100 prefill tokens
+3.0
+24
+12
+9.2
+Llama-2-7B, one decoded token
+9.6
+33
+59
+17
+under max-autotune compilation
+5.7
+27
+52
+–
+lin is the mixed-precision kernel of Frantar et al. (2025). Ma-
+chete and vLLM CUTLASS are vLLM’s mixed-input and
+int8 kernels. CUTLASS denotes NVIDIA’s template ker-
+nels (NVIDIA, 2026b), and FlashInfer supplies the NVFP4
+kernels (FlashInfer Developers, 2026).
+D
+PLATFORM NOTES
+Serving multiple robots.
+After finding a combination that
+meets the budget, a server can test whether the remaining
+time permits processing more requests together. Figure 14
+first checks whether the entire batch finishes within the
+nominal inference budget. CogACT and OpenVLA-OFT
+use CUDA graphs; the flow models use reduce-overhead
+compilation with graphs. Each curve uses one mode per
+model, with no pruning. This batch-latency check does not
+determine robot capacity, because serving also depends on
+request arrival times and queue scheduling. Table 10 there-
+fore estimates serving capacity by combining the measured
+Table 5. Token-selection overhead in eager execution. Entries are
+inference times in milliseconds, either unpruned or with 75% of
+visual tokens removed at layer 3. FastV ranks tokens using atten-
+tion weights, which the standard fused kernel does not write to
+memory, so this implementation uses unfused attention. A fused
+scoring implementation (fastv fa) retains the fused path.
+Model
+setting
+H100 NVL
+A10G
+Thor
+RTX 4090
+OpenVLA-OFT
+unpruned, fused attention
+41.8
+204.1
+180.6
+102.1
+unpruned, unfused attention
+50.7
+237.0
+243.5
+110.2
+random, fused attention
+30.6
+137.1
+113.3
+68.3
+FastV, unfused attention
+33.2
+143.8
+124.8
+70.0
+FastV scored by a fused kernel
+30.6
+136.9
+113.5
+68.5
+batch latencies with the asynchronous scheduler replay. The
+bf16 serving replay dynamically batches waiting observa-
+tions from robots with fixed random phase offsets. The
+reported robot counts apply to this request pattern and the
+replay’s scheduling assumptions, and its 5 ms server ticks
+make results close to the budget sensitive to scheduling. On
+the Thor, over-current protection events were observed dur-
+ing OpenVLA-OFT graph runs at batches 2, 4 and 8 and
+during compiled π0.5 runs at batches 4 and 16 but not 8.
+Repeated OpenVLA-OFT runs agreed within 2%, so the
+counts are reported.
+The Thor’s power modes.
+Power-mode measurements
+vary CPU and GPU resources on one device (Table 11). On
+the Thor, both 90 and 70 W modes disable 8 of 20 streaming
+multiprocessors. Of the lower modes only 70 W lowers the
+CPU clock, from 2601 to 1998 MHz, according to recorded
+clocks. The other modes reduce GPU resources without
+lowering the CPU clock. Disabling streaming multiproces-
+sors mainly slows prefill-heavy models, while leaving the
+decoding models almost unchanged, consistent with their
+weight-read costs. In these measurements, lowering the
+CPU clock mainly slows cases where the GPU waits for
+CPU launches. The compiled GR00T and SmolVLA en-
+tries at MAXN come from the denoising-step sweep, which
+was measured only without pruning. The π0.5 graph mode
+includes compilation.
+GR00T compiled on the Thor.
+Compilation slows
+GR00T on the Thor. Between the eager and compiled pro-
+files, gaps between kernels shrink from 42.1 to 18.7 ms,
+while the time covered by kernels grows from 134.8 to
+178.8 ms. Among the most frequent kernels in each trace,
+those whose names identify them as copies or data-type
+conversions take 70.4 ms per inference in eager execution
+and 136.8 ms when compiled, and 93.9 ms of the compiled
+figure is in compiler-generated Triton kernels. These are
+profiler-session measurements, not an additive decomposi-
+tion of the separate unprofiled latencies in Table 11. The
+slowdown also appears with pruning and in every measured
+power mode (Table 11).
+
+
+===== PDF PAGE 19 =====
+Where Is VLA Inference Time Spent?
+OpenVLA
+OFT
+LLaVA-VLA
+CogACT
+π0.5
+GR00T
+SmolVLA
+0
+10
+20
+GPU memory (GiB)
++0.3
++0.1
++1.3
++0.2
+-0.1
++1.4
++0.8
++0.4
++4.1
++0.2
++0.0
++0.8
++0.3
++0.2
++0.1
+H100 NVL, batch 1
+OpenVLA
+OFT
+LLaVA-VLA
+CogACT
+0
+10
+20
+30
++0.3
++1.1
++4.6
++0.2
+-0.3
++8.0
++0.8
++2.0
++11.4
++0.2
+-0.2
++3.9
+H100 NVL, batch 8
+OpenVLA
+OFT
+LLaVA-VLA
+CogACT
+π0.5
+GR00T
+SmolVLA
+0
+10
+20
+GPU memory (GiB)
++0.1
++0.0
++0.9
++0.1
++0.0
++1.2
++0.5
++0.4
++2.9
++0.1
++0.0
++0.6
++0.2
++0.1
++0.1
+A10G, batch 1
+OpenVLA
+OFT
+LLaVA-VLA
+CogACT
+0
+10
+20
++0.1
++1.1
++4.3
++0.1
+-0.3
+does not fit
++0.5
++2.0
+does not fit
++0.1
+-0.2
++3.8
+A10G, batch 8
+OpenVLA
+OFT
+LLaVA-VLA
+CogACT
+π0.5
+GR00T
+SmolVLA
+0
+5
+10
+15
+GPU memory (GiB)
++0.1
++0.0
++0.8
++0.1
++0.1
++1.2
++0.3
++0.0
++2.1
++0.1
++0.0
++0.6
++0.2
+-1.5
++0.1
+Jetson Thor, batch 1
+OpenVLA
+OFT
+LLaVA-VLA
+CogACT
+0
+10
+20
+30
++0.1
++0.2
++4.2
++0.1
++0.5
++7.9
++0.3
++0.2
++9.4
++0.1
++0.2
++3.8
+Jetson Thor, batch 8
+OpenVLA
+OFT
+LLaVA-VLA
+CogACT
+π0.5
+GR00T
+SmolVLA
+0
+5
+10
+15
+GPU memory (GiB)
++0.0
++0.0
++0.6
++0.1
++0.0
++1.1
++0.1
++0.4
++1.2
++0.1
++0.0
++0.5
++0.1
++0.0
++0.0
+RTX 4090, batch 1
+OpenVLA
+OFT
+LLaVA-VLA
+CogACT
+0
+10
+20
++0.0
+-0.2
++3.9
++0.0
+-0.4
+does not fit
++0.0
++2.3
+does not fit
++0.0
+-0.2
++3.6
+RTX 4090, batch 8
+weights
+inference peak, eager
+inference peak, CUDA graphs*
+inference peak, compiled (no graphs)
+graphs, four token counts
+extra during setup
+outside PyTorch allocator
+Figure 12. GPU memory by model, platform and execution mode at batches one and eight. Stacks separate weights, inference memory,
+setup-only memory and the outside-allocator estimate. Signed labels give GiB above eager execution. An asterisk marks CUDA-graph
+modes that include compilation for flow models.
+
+
+===== PDF PAGE 20 =====
+Where Is VLA Inference Time Spent?
+1
+2
+5
+10
+denoising steps
+0
+100
+200
+300
+inference latency (ms)
+π0.5 (default: 10 steps)
+1
+2
+4
+denoising steps
+0
+50
+100
+150
+GR00T (default: 4 steps)
+1
+2
+5
+10
+denoising steps
+0
+100
+200
+300
+400
+SmolVLA (default: 10 steps)
+H100 NVL eager
+H100 NVL compiled
+A10G eager
+A10G compiled
+Jetson Thor eager
+Jetson Thor compiled
+RTX 4090 eager
+RTX 4090 compiled
+Figure 13. Inference latency versus denoising-step count. Colors identify platforms. Dashed lines and open markers show eager execution;
+solid lines and filled markers show compilation with CUDA graphs. Lines connect measurements. Panel titles give default step counts.
+Table 7. Platforms, software and measured reference parameters. Bandwidth here is measured throughput. The weight-read exclusion rule
+instead uses rated datasheet bandwidth. The ridge point C/BW is the ideal compute/memory crossover in FLOP/byte. When bf16 weight
+reads dominate, it also approximates the token-count crossover. τdev is minimum kernel duration and τhost the CPU microbenchmark
+time per launch. Preprocessing entries are medians across models with ranges in brackets.
+Platform Property
+H100 NVL
+A10G
+Jetson Thor
+RTX 4090
+Hardware and Measured Roofs
+Host processor
+Xeon Gold 6548N
+EPYC 7R32
+Arm Neoverse-V3AE
+EPYC 7543
+bf16 GEMM peak C (TFLOP/s)
+557
+67
+153
+156
+DRAM bandwidth BW (GB/s)
+3650
+519
+253
+955
+Ridge point C/BW (FLOP/B)
+152
+129
+605
+163
+Device minimal kernel τdev (µs)
+1.4
+1.0
+1.0
+0.8
+Host dispatch microbenchmark τhost (µs/op)
+5.2
+6.8
+4.7
+4.7
+Eager inference time per kernel (µs)
+8.5 to 11.2
+18.2 to 22.4
+28.5 to 35.1
+19.8 to 24.3
+Timing Boundary Reserve
+Preprocessing reserve tpreproc (median [range], ms)
+4.0 [0.8–6.1]
+5.7 [1.1–9.2]
+4.4 [1.4–9.2]
+6.1 [1.0–8.9]
+Software Environment
+PyTorch
+2.7.1 / 2.10.0 / 2.11.0
+2.7.1 / 2.10.0 / 2.11.0
+2.10.0 (JetPack R39)
+2.7.1 / 2.11.0
+CUDA
+12.6
+12.6
+13.0
+12.6 / 12.8
+torchao
+0.12.0 / 0.13.0
+0.12.0 / 0.13.0
+0.13.0
+0.12.0
+FlashAttention
+2.8.3
+2.8.3
+2.8.4
+2.8.3
+E
+LITERATURE AUDIT
+We audited 25 VLA acceleration papers that report infer-
+ence speed-ups, token pruning, caching, or quantization
+(Table 12). The entries are the papers we identified that
+report a latency or speed-up for one of these methods on a
+named VLA, checked against each paper’s arXiv text. The
+list is not the result of a systematic database search and is
+not claimed to be exhaustive. Of the 13 entries listing token
+pruning, reuse, merging or sparsification, none specifies the
+baseline and method execution modes. One names only its
+attention backend. Among the step-reduction papers, Tang
+et al. (2026) report inference without compilation, using
+SDPA attention. For papers omitting execution-mode in-
+formation, readers cannot check whether a reported saving
+applies to compiled execution or CUDA graphs.
+F
+CUDA GRAPHS: CHANGES IN KERNEL
+TIME AND TIME OUTSIDE KERNELS
+Section 5 tests whether percentage savings carry over. Here
+we examine changes in pruning’s millisecond saving under
+CUDA graphs, which separate exactly into changes in kernel
+time and time outside kernels. Here ∆X means the value of
+X before pruning minus its value afterwards. The difference
+between measured latency under CUDA graphs and the
+latency implied by unchanged millisecond savings is:
+excess = T12 −(T1 + T2 −T0)
+= (∆Keager −∆Kgraph) + (∆Ieager −∆Igraph),
+(5)
+where K is the total time covered by at least one GPU
+kernel in the CUPTI trace, I = T −K is estimated time
+outside kernels, and T is whole-inference latency. The
+
+
+===== PDF PAGE 21 =====
+Where Is VLA Inference Time Spent?
+1
+2
+4
+8
+16
+32
+batch size
+10−1
+100
+101
+Tb/B
+H100 NVL
+1
+2
+4
+8
+16
+32
+batch size
+A10G
+1
+2
+4
+8
+16
+32
+batch size
+Thor
+1
+2
+4
+8
+16
+32
+batch size
+RTX 4090
+CogACT
+OFT
+π0.5
+GR00T
+SmolVLA
+Figure 14. Unpruned batch latency Tb relative to the nominal inference budget B. Colors and markers identify models; both axes are
+logarithmic. The dashed line marks Tb = B. Curves use the execution modes stated in the text and do not estimate robot capacity.
+Table 8. Quantisation speed-ups over compiled bf16 with CUDA
+graphs, at batch one without pruning, using the fastest selected
+library per GPU. Action means OpenVLA’s decode loop or
+OpenVLA-OFT’s action head. Values below one indicate slow-
+downs. Bold marks the best quantisation setting in a model’s
+column when its speed-up is at least 5%. Dynamic FP8 scales acti-
+vations per inference. Static FP8 uses scales calibrated in advance.
+NVFP4 requires FP4 tensor cores (Thor), and FP8 requires FP8
+tensor cores (unavailable on the A10G).
+Model
+quantisation
+H100
+A10G
+Thor
+prefill action
+prefill action
+prefill action
+OpenVLA-OFT int8 weights
+0.82
+1.00
+0.93
+1.00
+1.33
+1.00
+int4 weights
+0.89
+1.01
+1.00
+0.99
+1.62
+1.02
+int8 compute
+1.24
+1.03
+1.69
+1.00
+1.88
+1.00
+FP8 dynamic
+1.21
+1.02
+–
+–
+1.77
+1.01
+FP8 static
+1.68
+1.02
+–
+–
+1.95
+1.02
+NVFP4 compute
+–
+–
+–
+–
+1.49
+1.01
+OpenVLA
+int8 weights
+0.68
+1.39
+1.53
+2.13
+1.15
+1.97
+int4 weights
+0.74
+1.64
+1.54
+3.28
+1.53
+3.33
+FP8 dynamic
+1.26
+1.45
+–
+–
+1.45
+1.96
+FP8 static
+1.36
+1.53
+–
+–
+1.57
+1.95
+NVFP4 compute
+–
+–
+–
+–
+1.43
+2.60
+identity separates the measured difference into changes in
+kernel time, eager time outside kernels, and time outside
+kernels under CUDA graphs. Positive excess means fewer
+milliseconds saved than assumed; negative excess means
+more. Only the change in time outside kernels under CUDA
+graphs enters the identity; its unpruned value alone does not
+determine the excess.
+For OpenVLA, OpenVLA-OFT and CogACT on the H100
+and A10G, pruning lowers estimated eager time outside
+kernels in 38 of 48 comparisons, by at most 0.72 ms. The
+contribution from time outside kernels under CUDA graphs,
+−∆Igraph, ranges from −0.56 to +0.76 ms. The kernel-
+time contribution, ∆Keager −∆Kgraph, ranges from −2.0
+to +0.08 ms.
+The largest positive excess for an individual selector is
+1.04 ms (3.5%, OpenVLA-OFT H100 at 25% pruning). Its
+contributions include a 0.33 ms reduction in eager time out-
+side kernels and a 0.76 ms increase in time outside ker-
+nels under CUDA graphs. After averaging paired selectors,
+the maximum millisecond-reuse error is 3.1% of measured
+whole-inference latency (Table 14).
+On the Thor, kernels keep the GPU busy for almost the
+whole inference. The kernel-time contribution ranges from
+−10.7 to +11.1 ms. The contributions largely cancel, leav-
+ing a maximum positive excess of 2.5 ms. Estimated time
+outside kernels is 5.6% to 6.9% of unpruned latency under
+CUDA graphs on the H100 (1.6 to 5.2 ms for OpenVLA-
+OFT, CogACT and OpenVLA; 25.7 ms for LLaVA-VLA),
+compared with 0.1% to 0.6% on the A10G, whose longer
+kernels more easily hide CPU launches. LLaVA-VLA’s
+kernel term is −21 ms and its excess −28 ms on the H100,
+and −19 and −35 ms on the Thor, because decoding under
+CUDA graphs attends over a fixed-size, masked key-value
+cache (Section 3.2).
+G
+FULL REUSE CENSUS TABLES
+Comparisons and counting units.
+We call the full set of
+four-latency comparisons the reuse census. Each method-
+pair comparison records four times: the baseline T0, each
+method alone (T1, T2), and both together (T12).
+The
+714 comparisons comprise 682 for graphs, compilation
+and quantization on the four Llama-based models and 32
+for step reduction on the flow models. A configuration
+fixes the model, platform, execution mode and optimiza-
+tion setting. Comparisons retain individual token selectors.
+Configuration-level results average paired selectors’ four
+latencies before applying the reuse assumptions. Software
+and power variants count separately.
+Matched compilation-and-pruning example.
+Table 13
+gives the cross-platform inference times with matched soft-
+ware discussed in Section 5. The eager and compiled prefill-
+only savings are 3.6 and 3.9 ms on H100, versus 73.8 and
+32.6 ms on A10G. These stage timings locate most of the
+difference in prefill without isolating a kernel cause.
+Reuse assumptions and budget decisions.
+Table 14 com-
+pares measured latency with the latency implied by the reuse
+
+
+===== PDF PAGE 22 =====
+Where Is VLA Inference Time Spent?
+Table 9. Selected implementations and their speed-ups over bf16, shown in parentheses. The survey times the seven linear layers within
+one compiled Llama-2-7B decoder layer, using PyTorch 2.10 and torchao 0.13. Decode uses one token; prefill averages results at 291 and
+605 tokens. For each stage and quantisation setting, we select the fastest implementation whose output error is within 1.25 times the
+smallest measured error. A speed-up below one means no tested implementation beats bf16. Appendix C describes the libraries and the
+difference from whole-prefill measurements.
+quantisation
+H100
+A10G
+Thor
+decode
+prefill
+decode
+prefill
+decode
+prefill
+int8 weights
+Gemlite (1.35)
+Machete (0.79)
+Gemlite (2.13)
+Gemlite (1.17)
+Marlin (2.00)
+CUTLASS (1.31)
+int4 weights
+torchao tinygemm (1.59)
+Machete (0.86)
+torchao tinygemm (3.26)
+Marlin (1.22)
+torchao tinygemm (3.41)
+CUTLASS (1.65)
+int8 compute
+Gemlite (1.39)
+vLLM CUTLASS (1.26)
+Gemlite (2.04)
+Gemlite (2.15)
+Gemlite (1.99)
+torchao (1.73)
+FP8 dynamic
+Gemlite (1.39)
+Gemlite (1.24)
+–
+–
+Gemlite (2.03)
+torchao (1.65)
+FP8 static
+torchao (1.49)
+torchao (1.55)
+–
+–
+torchao (1.97)
+torchao (1.78)
+NVFP4
+–
+–
+–
+–
+FlashInfer (2.64)
+FlashInfer (1.51)
+Table 10. Number of robots supported by measured batch times and the action-queue simulation at 20 Hz. Each entry gives the maximum
+robot count without batching / with the best tested batch-size cap, allowing each robot to wait for actions on at most 1% of control steps.
+Budgets are in parentheses. Zero means even one robot fails this check. Thor protection events occurred for OFT graphs at batches 2, 4
+and 8 and compiled π0.5 at batches 4 and 16, but not at batch 8. OFT repeat latencies agreed within 2%. Near-budget results depend on
+the replay’s scheduling assumptions (Appendix D).
+Model
+mode
+H100 NVL
+A10G
+Jetson Thor
+RTX 4090
+OpenVLA-OFT (150 ms)
+eager
+3 / 4
+0 / 0
+0 / 0
+1 / 1
+eager, 75% pruned
+4 / 8
+1 / 1
+1 / 2
+1 / 2
+CUDA graphs
+3 / 4
+0 / 0
+0 / 0
+1 / 2
+CUDA graphs, 75% pruned
+5 / 8
+1 / 1
+1 / 2
+2 / 2
+π0.5 (200 ms)
+eager
+1 / 8
+0 / 0
+1 / 1
+0 / 0
+eager, 75% pruned
+1 / 16
+0 / 0
+1 / 2
+0 / 0
+compiled
+5 / 9
+1 / 2
+1 / 2
+3 / 4
+compiled, 75% pruned
+5 / 17
+1 / 2
+1 / 4
+3 / 8
+GR00T (350 ms)
+eager
+3 / 16
+1 / 4
+2 / 4
+1 / 8
+compiled
+5 / 16
+2 / 4
+1 / 4
+3 / 8
+SmolVLA (1200 ms)
+eager
+4 / 80
+2 / 32
+3 / 16
+2 / 51
+compiled
+12 / 112
+6 / 33
+8 / 32
+8 / 83
+assumptions across all 714 comparisons. Percentage reuse
+reports Tmeas/Tassumed; millisecond reuse reports (Tmeas−
+Tassumed)/Tmeas where the implied latency is positive.
+Both count discrepancies using Tmeas > 1.053Tassumed;
+zero or negative implied latencies are counted separately.
+In the cutoff columns, parenthesized counts give distinct
+platform–model labels, retaining software and power vari-
+ants. Counts describe coverage, not independent trials. Ta-
+ble 15 provides the complete breakdown of budget decision
+flips across all control periods. The 1.4% band excludes
+small boundary differences and describes eager cross-job
+variation. A false accept has implied latency at or below B
+but measured latency above 1.014B; a false reject has im-
+plied latency above B but measured latency below 0.986B.
+In Table 15, the CUDA graphs row counts software and
+power variants as one group, and the other rows count them
+separately. Neither this band nor the 5.3% threshold is a cal-
+ibrated bound. Percentage reuse gives 12 false accepts and
+millisecond reuse 31, all in the Llama-based comparisons.
+Seven of the 12 are OpenVLA-OFT on Thor after pruning
+and quantization.
+For the flow models, the baseline uses the runtime’s de-
+fault step count without pruning. We compare reduced step
+counts under reduce-overhead compilation. The 32 flow
+combinations meet all three tested budgets, so their latency
+discrepancies change none of the 96 budget decisions.
+Changes in quantization saving.
+The change in quantiza-
+tion saving is split into a contribution from the affected-stage
+share, (σ1 −σ0)(1 −1/s0), and one from the stage speed-
+up, σ1(1/s0 −1/s1). Subscripts 0 and 1 mean before and
+after pruning. In the 103 individual-selector comparisons
+from the H100, A10G and Thor campaigns above the 5.3%
+threshold of Section 5, the affected-stage share falls in all
+103 and the stage speed-up also falls in 99. Table 14 pools
+these campaigns with earlier measurements, which add none
+above the threshold, so 52 configurations exceed it after se-
+lector averaging. Updating the share alone leaves 72 of the
+368 individual-selector quantization comparisons across all
+campaigns above the threshold. The largest ratio of mea-
+sured latency to latency implied by the updated assumption
+is 1.385.
+The share and speed-up decomposition omits changes out-
+side the affected prefill/decode stages. The absolute dif-
+
+
+===== PDF PAGE 23 =====
+Where Is VLA Inference Time Spent?
+Table 11. Jetson Thor power-mode measurements. Latency entries show unpruned / 75% visual-token pruning, in milliseconds. Energy is
+joules per inference without pruning, measured on the GPU and CPU rails. MAXN is the default baseline in Section 3. π0.5’s graph mode
+includes compilation. Compiled GR00T and SmolVLA at MAXN use the full-step denoising runs, available only without pruning.
+MAXN
+120 W
+90 W
+70 W
+Model
+exec.
+ms
+J/infer.
+ms
+J/infer.
+ms
+J/infer.
+ms
+J/infer.
+OpenVLA
+eager
+445/430
+20.93
+453/435
+20.46
+455/429
+19.23
+453/428
+18.74
+OpenVLA
+graph
+445/426
+20.22
+450/430
+19.95
+453/425
+18.93
+453/425
+18.52
+OpenVLA-OFT
+eager
+181/113
+14.32
+186/117
+14.26
+212/125
+13.71
+213/126
+13.51
+OpenVLA-OFT
+graph
+177/109
+14.28
+182/113
+14.10
+209/122
+13.42
+209/123
+13.37
+LLaVA-VLA
+eager
+2253/2156
+100.47
+2303/2203
+100.14
+2273/2154
+89.31
+2285/2160
+87.47
+LLaVA-VLA
+graph
+2283/2151
+96.69
+2320/2202
+96.50
+2282/2146
+88.22
+2306/2158
+86.89
+CogACT
+eager
+134/120
+7.96
+137/121
+7.89
+147/128
+7.89
+154/133
+7.79
+CogACT
+graph
+112/98
+7.47
+116/101
+7.38
+124/104
+7.38
+125/104
+7.26
+π0.5
+eager
+208/199
+9.05
+220/210
+9.20
+237/216
+9.31
+268/248
+9.49
+π0.5
+graph
+116/104
+6.59
+119/106
+6.57
+135/111
+6.75
+135/112
+6.68
+GR00T N1.7
+eager
+149/147
+6.90
+155/152
+6.90
+162/158
+6.63
+170/166
+6.52
+GR00T N1.7
+compiled
+188/–
+8.80
+195/192
+8.94
+208/203
+8.66
+210/205
+8.51
+SmolVLA
+eager
+308/308
+7.35
+312/317
+7.30
+323/324
+6.67
+372/371
+7.02
+SmolVLA
+compiled
+82/–
+2.87
+86/83
+2.93
+94/89
+2.80
+100/94
+2.81
+ference between attributed and measured whole-inference
+saving has a median of 0.4 percentage points and a maxi-
+mum of 4.1 points. The attribution is therefore approximate.
+H
+PREFERENCE ORDER AND SCREENING
+CONSISTENCY
+Table 17 lists the recorded settings that meet the inference-
+time budget for each over-budget model–platform case, us-
+ing a fixed preference order. For pruning, select the lowest
+percentage of tokens removed that meets the budget. For
+quantization, consider groups in this order: int8 weights,
+int4 weights, 8-bit compute (int8, dynamic FP8 or static
+FP8), then NVFP4. Select the fastest scheme in the first
+group containing a budget-meeting option. Consider pairs
+only when neither method meets the budget alone, ordered
+by pruning level, then quantization group, then latency. This
+order is fixed solely to make the comparison on the recorded
+grid reproducible. It does not rank task accuracy or pre-
+scribe a quantization order for deployment. Each case uses
+one execution mode and only the settings recorded in it.
+Pruning uses random token selection; recorded levels vary
+by platform, with 6.25% increments on RTX 4090. H100
+and A10G cases use the PyTorch 2.10 and torchao 0.13
+campaign, while LLaVA-VLA compilation and the other
+platforms retain earlier records.
+Checking the screens of Section 6 against the recorded mea-
+surements confirms that neither excludes a budget-meeting
+candidate. The all-tokens-removed latency used by the
+affected-stage screen is recorded only in eager execution
+and under CUDA graphs. On the three cases whose selected
+mode is CUDA graphs, it excludes pruning alone in two,
+and neither has a pruning level meeting the budget. Because
+the compiled cases lack this measurement, Table 16 instead
+removes each affected stage entirely, counting prefill plus
+decode for autoregressive pruning. This weaker form ex-
+cludes nothing on the grid. The weight-read screen excludes
+candidates in four cases, and each excluded candidate’s own
+measured latency, after its pruning or quantization, is at
+least 2.67B (median 6.67B). This audit does not test how
+well the screens distinguish candidates close to the budget.
+The weight-read bound assumes unchanged layer counts, at
+least 4-bit weights, and mandatory weight streaming from
+DRAM on each pass without inter-pass cache reuse. These
+assumptions must be checked before using the bound to
+exclude a deployment candidate. Table 16 gives the counts
+for each search strategy.
+Budget sensitivity.
+We repeat the budget check at dif-
+ferent control periods for all sixteen Llama-based model–
+platform pairs, using the recorded measurements and the
+weight-read screen with datasheet bandwidth. At a 33 ms
+control period, the same 13 rows remain over their nominal
+budgets after mode selection, and the weight-read screen
+excludes 5 of them. At the nominal 50 ms period, the screen
+excludes 4 of the 13 over-budget rows. At 100 ms, 7 re-
+main over budget and the screen excludes 2. The Open-
+VLA A10G weight-read bound is approximately 39 ms, so
+it does not exclude that row at either the nominal 50 ms
+budget or the 47.5 ms threshold after a 5% reserve alone.
+Using each configuration’s p99 latency instead of its me-
+dian changes none of these decisions. Across configurations
+using CUDA graphs or compilation, the median increase
+from median latency to p99 latency is 0.6%. Applying the
+deployment reserves of Section 6, preprocessing plus a 5%
+margin, changes the selected setting in 4 cases.
+Allowance for initial levels.
+In a replay of the recorded
+eager/CUDA-graph comparisons excluding LLaVA-VLA,
+
+
+===== PDF PAGE 24 =====
+Where Is VLA Inference Time Spent?
+Table 12. How VLA speed-up papers measure latency. GPU: the device behind the paper’s latency numbers (“–”: none named). Mode:
+whether the paper says if its baseline ran eagerly, compiled, as CUDA graphs or under TensorRT. †: baseline latency taken from another
+paper or measured on a different GPU than the method.
+Paper
+Method
+GPU
+Mode
+Baseline
+VLA-Cache (Xu et al., 2026a)
+token reuse
+RTX 4090
+no (bf16 only)
+OpenVLA, OFT, CogACT
+EfficientVLA (Yang et al., 2026)
+pruning, caching
+A40
+no
+CogACT
+SpecPrune-VLA (Wang et al., 2025b)
+pruning
+A800, 3090, 4090
+attention only
+OFT, eager and FlashAttention-
+2 attention
+SP-VLA (Li et al., 2025)
+pruning, scheduling
+RTX 4090
+no
+OpenVLA, CogACT
+FlashVLA (Tan et al., 2025)
+pruning, action reuse
+H100
+no
+OpenVLA
+LightVLA (Jiang et al., 2026a)
+pruning
+H20
+no
+OFT,
+reproduced;
+other
+methods’
+rows
+on
+4090/H100/A100†
+VLA-Pruner (Liu et al., 2025)
+pruning
+RTX 4090
+no
+OpenVLA, OFT, π0
+ADP (Pei et al., 2026)
+pruning
+RTX 4090
+no
+OFT, public scripts
+CogVLA (Li et al., 2026a)
+sparsification
+A800
+no
+OpenVLA, OFT, PD-VLA, re-
+produced
+TEAM-VLA (Ye et al., 2026)
+token merging
+A100
+no
+OFT, from SpecPrune-VLA’s
+A800 runs†
+DepthCache (Li et al., 2026b)
+token merging
+RTX 4090
+no
+π0.5, OpenVLA, GR00T; SP-
+VLA cited†
+IAprune (Cheng et al., 2026)
+pruning
+A100
+no
+OFT, DreamVLA, π0, π0.5
+QAIL (Park et al., 2024)
+quantisation
+AGX Orin
+method only
+OpenVLA bf16
+BitVLA (Wang et al., 2025a)
+1-bit weights
+A100
+no
+OFT, from the OFT paper†
+SQAP-VLA (Fang et al., 2025)
+quantisation, pruning
+RTX 3090
+no
+CogACT fp16
+DeeR-VLA (Yue et al., 2024)
+early exit
+V100
+no
+RoboFlamingo, reproduced
+MoLe-VLA (Zhang et al., 2026)
+layer skipping
+RTX 4090D
+no
+CogACT
+PD-VLA (Song et al., 2025)
+parallel decoding
+–
+no
+LLaVA-VLA
+Spec-VLA (Wang et al., 2025c)
+speculative decoding
+–
+no
+OpenVLA
+OpenVLA-OFT (Kim et al., 2025)
+parallel decoding
+A100
+no
+OpenVLA
+TinyVLA (Wen et al., 2025)
+smaller model
+A6000
+no
+OpenVLA
+SmolVLA (Shukor et al., 2025)
+small model, async
+–
+no
+SmolVLA, synchronous
+VLA-Adapter (Wang et al., 2026)
+small model
+–
+no
+OpenVLA, OFT (the OFT pa-
+per’s A100 values)†
+SnapFlow (Luan et al., 2026)
+fewer denoising steps
+A800
+no
+π0.5, 10 steps
+Fewer Steps (Tang et al., 2026)
+fewer steps, correction
+A100, 4090
+no compile; SDPA
+π0.5, SmolVLA
+Table 13. Pruning’s whole-inference saving before and after com-
+pilation for CogACT. RO denotes reduce-overhead and MA max-
+autotune. Both GPUs use matching software versions and remove
+75% of visual tokens. All values are milliseconds. Full / pruned
+columns give latency without / with pruning in eager and compiled
+execution. Pruned times average the two token selectors.
+GPU
+Mode Eager full / pruned Eager saving Compiled saving Compiled full / pruned
+H100
+RO
+49.9 / 46.0
+3.9
+4.0
+21.6 / 17.6
+H100
+MA
+49.9 / 46.0
+3.9
+4.1
+21.5 / 17.4
+A10G RO
+200.1 / 125.9
+74.2
+70.1
+140.2 / 70.1
+A10G MA
+200.1 / 125.9
+74.2
+33.5
+97.5 / 64.1
+each case fixes the model, device label, measurement cam-
+paign and control period. Software and power variants retain
+separate device labels. Of the 81 cases, 12 need pruning and
+have a budget-meeting level. We test initial-level allowances
+of 1.4%, 3%, 5.3% and 10%. Each retains a qualifying level
+in all 12 cases. The two larger allowances also select the
+preferred level in all 12; the smaller allowances do so in
+10. The allowance δ = 5.3% is a heuristic evaluated on this
+grid, not a bound for unseen settings.
+
+
+===== PDF PAGE 25 =====
+Where Is VLA Inference Time Spent?
+Table 14. Latency implied by reuse assumptions versus measured combinations. Percentage reuse assumes the same percentage saving,
+and its ratio is measured latency divided by implied latency, Tmeas/Tassumed. Millisecond reuse assumes the same time saving, and its
+error is (Tmeas −Tassumed)/Tmeas for positive implied latencies. Counts above 5.3% use Tmeas > 1.053Tassumed. Non-pos. counts
+zero or negative implied latencies. Comparisons retain individual token selectors; configurations average paired latencies. Pairs counts
+distinct platform and model combinations, retaining software and power variants. Counts describe coverage, not independent trials.
+Step
+Configs (comparisons)
+Ratio: max / p95
+Above 5.3% (pairs)
+Error: max / p95
+Above 5.3% (pairs)
+Non-pos.
+CUDA graphs
+98 (134)
+1.006 / 0.999
+0 (0)
+0.031 / 0.009
+0 (0)
+0
+Compilation
+84 (156)
+1.188 / 1.087
+8 (3)
+0.636 / 0.218
+32 (8)
+0
+Pruning then quant., compiled
+194 (378)
+1.492 / 1.320
+52 (5)
+0.813 / 0.454
+83 (7)
+2
+Pruning then quant., graphs only
+14 (14)
+1.427 / 1.346
+4 (3)
+0.980 / 0.430
+5 (3)
+0
+Compilation, fewer steps (flow)
+32 (32)
+3.266 / 2.717
+29 (11)
+0.968 / 0.947
+9 (5)
+21
+Table 15. Budget decisions under the reuse assumptions at control periods of 33.3, 50 and 100 ms. A false accept occurs when the implied
+latency meets B but measured latency exceeds 1.014B. A false reject occurs when the implied latency exceeds B but measured latency is
+below 0.986B. Only the CUDA graphs row collapses software and power variants in its group count. Other rows retain those labels. Near
+B means measured latency is within 20% of the budget.
+Step
+Decisions (groups; near B)
+ms: false accept/reject
+%: false accept/reject
+CUDA graphs, pooled
+294 (183; 28)
+0 / 0
+0 / 4
+Compilation
+252 (252; 40)
+6 / 2
+0 / 7
+Pruning then quant., compiled
+582 (582; 55)
+23 / 4
+10 / 5
+Pruning then quant., graphs only
+42 (42; 5)
+2 / 0
+2 / 0
+Compilation, fewer steps (flow)
+96 (96; 0)
+0 / 0
+0 / 0
+Table 16. Comparison under a shared preference order. Except
+for Exhaustive, searches stop within each method family at its
+first qualifying pruning level or quantization group. Tested counts
+measurements; filtered counts excluded candidates; misses counts
+excluded budget-meeting candidates. Agreement counts cases re-
+turning the same choice as exhaustive enumeration, including cases
+with no qualifying option. The affected-stage row removes each
+affected stage entirely. The weight-read rule assumes Equation (4).
+Counts exclude profiling and setup.
+Method
+tested
+filtered
+misses
+agree
+Exhaustive
+156
+0
+0
+13/13
+Stop when budget met
+107
+0
+0
+13/13
+Affected-stage screen
+107
+0
+0
+13/13
+Weight-read screen
+70
+37
+0
+13/13
+Both screens
+70
+37
+0
+13/13
+
+
+===== PDF PAGE 26 =====
+Where Is VLA Inference Time Spent?
+Table 17. Over-budget model–platform cases and the recorded settings, if any, that meet the inference-time budget before reserves. Task
+accuracy is not evaluated. Parentheses give milliseconds. Modes: g, graphs; c, reduce-overhead; a, max-autotune. Pruning is random.
+Choices follow Appendix H’s preference order. The weight-read bound uses rated bandwidth. Bold exceeds B. A dash means no recorded
+option meets the budget, and n.m. means unmeasured in the row’s mode. Recorded pruning levels vary by platform. The RTX 4090
+records steps of 6.25%.
+Model
+GPU
+mode
+T / B
+bound
+pruning
+quantisation
+pair
+OpenVLA
+H100
+a
+50.4 / 50
+6
+25% (48)
+n.m.
+–
+OpenVLA
+A10G
+a
+242 / 50
+39
+–
+–
+misses
+OpenVLA
+Thor
+c
+419 / 50
+86
+–
+–
+misses
+OpenVLA
+RTX 4090
+g
+142 / 50
+23
+–
+n.m.
+n.m.
+OpenVLA-OFT
+A10G
+a
+159 / 150
+7
+25% (142)
+int8 compute (107)
+–
+OpenVLA-OFT
+Thor
+c
+153 / 150
+15
+50% (98)
+int8 weights (121)
+–
+LLaVA-VLA
+H100
+c
+273 / 100
+31
+–
+–
+misses
+LLaVA-VLA
+A10G
+a
+1137 / 100
+204
+–
+–
+misses
+LLaVA-VLA
+Thor
+c
+2189 / 100
+448
+–
+–
+misses
+LLaVA-VLA
+RTX 4090
+g
+695 / 100
+121
+–
+n.m.
+n.m.
+CogACT
+A10G
+a
+97.5 / 50
+6
+–
+–
+75% + int8 compute (49.6)
+CogACT
+Thor
+c
+95.8 / 50
+14
+–
+–
+misses
+CogACT
+RTX 4090
+g
+50.6 / 50
+4
+12.5% (44)
+n.m.
+n.m.

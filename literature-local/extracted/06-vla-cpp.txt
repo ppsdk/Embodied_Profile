@@ -1,0 +1,1183 @@
+
+===== PDF PAGE 1 =====
+vla.cpp: A Unified Inference Runtime for
+Vision-Language-Action Models
+Khanh D. Nguyen1, Hung T. Ho1, Chinh T. Nguyen1, Thanh Q. Duong1,
+Linh D. Le1, Duy M. H. Nguyen4,5,6, Vien A. Ngo1,2, An T. Le1,2,3
+(a) Shared runtime and model format
+vla.cpp
+C++ server
++ GGUF
+weights
+11 VLA models
+SmolVLA · Evo-1 · π0 · π0.5
+GR00T-N1.5/1.6/1.7 · VLA-JEPA
+VLA-Adapter · OpenVLA-OFT · BitVLA
+5 backends
+CUDA · Metal · CPU · SYCL · OpenVINO
+Target hardware
+Apple M4
+RTX 30xx–50xx · Intel Arc A380
+Core Ultra iGPU · AGX Orin · Orin Nano
+model adapters share backend operations
+(b) Task success vs. reference
+80
+80
+90
+90
+100
+100
+reference success rate (%)
+vla.cpp success (%)
+GR00T-N1.6
+(88% vs. 99%)
+π0
+BitVLA, VLA-JEPA
+100% SR
+±4 pp band:
+all but one inside
+(c) Ternary execution
+0
+100
+200
+300
+400
+ms / executed action
+172.8
+37.9
+406.6
+101.1
+4.6×
+4.0×
+RTX 3060
+AGX Orin
+dp4a
+IMMA (ours)
+S = 8; unchanged task success
+(d) On the robot: latency vs. success
+100
+300
+1000
+3000
+40
+60
+80
+100
+round-trip latency (ms, log)
+task success (%)
+CUDA
+Metal
+CPU i9
+CPU Ryzen
+17.7 Hz
+5.0 Hz
+33× latency
+20 episodes/backend; 95% CIs
+Fig. 1.
+vla.cpp across models and hardware. (a) Shared runtime components support eleven VLA models; backend coverage varies by model. (b)
+LIBERO-Object success rate (SR) over 100 episodes per model versus published or reproduced reference rates (Table I); the shaded band marks ±4 percentage
+points. (c) Tensor-core execution reduces BitVLA’s client inference time per executed action by 4.0–4.6× at S = 8. (d) UR10e task success and 95% Wilson
+intervals across four backends; round-trip latency varies by 33×.
+Abstract—Deploying vision–language–action (VLA) models on
+robots requires adapting model-specific inference pipelines to
+heterogeneous processors and limited onboard memory. We
+present vla.cpp, a unified C++ inference runtime for eleven VLA
+models, with no PyTorch dependency for model execution. The
+runtime shares model loading, tensor execution, and serving while
+retaining architecture-specific attention, conditioning, and action
+heads. Iterative policies reuse observation-dependent computation
+across solver steps, while regression policies predict actions directly.
+We evaluate task success on LIBERO-Object and profile supported
+configurations on NVIDIA, Apple, and Intel hardware. BitVLA
+completes 200/200 LIBERO-Object episodes on an 8 GB Jetson
+Orin Nano. A ternary tensor-core kernel accelerates its client
+inference by 4.0–4.6× over the CUDA-core baseline on RTX 3060
+and AGX Orin. A SmolVLA case study links positional-index
+precision to gripper commands and task success, showing why
+fixed-input numerical checks should accompany rollout evaluation.
+Deployments on UR10e and ALOHA demonstrate physical robot
+integration; delay and execution-horizon studies characterize
+synchronous chunked control. The results demonstrate a common
+deployment path across VLA architectures and hardware, with
+numerical validation and control settings guiding deployment
+alongside inference efficiency.
+I. INTRODUCTION
+Vision–language–action (VLA) policies map camera observa-
+tions and language instructions to robot actions. Their pipelines
+combine preprocessing, neural-network execution, and action
+conversion, often inside model-specific training software. On
+1VinRobotics, Vietnam. 2Center for AI Research, VinUniversity, Vietnam.
+3Intelligent Autonomous Systems, TU Darmstadt, Germany. 4Max Planck
+Research School for Intelligent Systems, Germany. 5University of Stuttgart,
+Germany. 6German Research Center for Artificial Intelligence. Corresponding
+author: An T. Le, an@robot-learning.de.
+robots, these pipelines share limited memory and compute
+with sensing and control. Moving a policy out of its training
+stack requires efficient execution while preserving its numerical
+behavior.
+Portable inference engines have made language models
+accessible across CPUs and accelerators [1], [2]. VLAs
+extend this problem to continuous control. A vision–language
+backbone encodes observations; an action head predicts a
+command sequence, or action chunk. Iterative heads refine
+an initially random chunk [3]–[5]; regression heads predict it
+directly [6]–[8]. The robot executes a prefix of the chunk before
+observing again. A common runtime must accommodate these
+attention patterns, prediction procedures, and control interfaces.
+We introduce vla.cpp, a unified C++ inference runtime
+for eleven VLA models, built on ggml and the llama.cpp
+ecosystem (Fig. 1). Model adapters specify each policy’s
+computation, and hardware backends execute shared tensor
+operations. Iterative heads reuse observation features across
+solver steps, while a client manages sensing and control.
+Model execution does not depend on PyTorch. Fixed-input
+checks complement task evaluation: our SmolVLA case study
+links positional-index precision to gripper commands and
+manipulation success.
+Our contributions are:
+1) A unified runtime that shares execution infrastructure
+across eleven VLA models while preserving model-specific
+attention and action generation.
+2) A numerical validation procedure and case study linking
+positional-index precision to predicted actions and task
+success.
+arXiv:2606.08094v2  [cs.RO]  21 Sep 2026
+
+
+===== PDF PAGE 2 =====
+3) A systems evaluation across processors and two robot plat-
+forms, including memory-constrained Jetson deployment,
+ternary tensor-core acceleration, and studies of quantization
+and chunked control.
+II. RELATED WORK
+a) Policies and deployment systems: OpenVLA [9] pre-
+dicts discrete action tokens; π0/π0.5 [3], [10], SmolVLA [4],
+Evo-1 [11], and GR00T [5] use continuous action generation.
+OpenVLA-OFT [6] and VLA-Adapter [8] study parallel
+prediction, BitVLA [7] uses ternary weights, and VLA-
+JEPA [12] adds latent world-model training. Our runtime
+deploys trained policies without retraining. LiteVLA-Edge [13]
+and Lite VLA [14] explore quantized deployment through
+llama.cpp; ActQuant [15] combines action-guided quantiza-
+tion with a native C/C++ pipeline for OpenVLA-OFT and π0.5.
+VLAgents [16] addresses serving, and OxyGen [17] manages
+attention caches under multitask inference. Our focus is shared
+execution across VLA architectures and processor backends,
+with numerical checks and robot evaluation.
+b) Inference and hardware: llama.cpp [1] provides
+portable inference and the GGUF weight format; MLC-LLM [2]
+pursues deployment through compilation. TensorRT and Ten-
+sorRT Edge-LLM [18], [19] optimize NVIDIA execution,
+including Jetson Orin support in Edge-LLM. Ladder and
+BitBLAS [20], [21] develop low-bit multiplication on tensor
+cores, NVIDIA’s specialized matrix units. VLA-Perf [22] and
+edge characterizations [23] analyze backbone and action-expert
+costs. Our profiles, solver sweep, and ternary kernel comparison
+measure these costs within one runtime.
+c) Chunked control: Diffusion Policy [24] and ACT [25]
+use action chunks for temporal consistency. Real-Time Chunk-
+ing [26] studies inference delay and execution horizon, includ-
+ing injected delays and dynamic tasks; FASTER [27] addresses
+real-time flow-policy execution. We evaluate synchronous
+tabletop control, in which the client executes a selected number
+of actions from each chunk and then waits for the next
+prediction, complementing methods that overlap inference and
+execution.
+III. RUNTIME DESIGN
+The runtime separates model adapters, tensor-execution
+backends, and robot clients (Fig. 2). Adapters define policy-
+specific graphs; backends execute their operators; clients handle
+sensing and action replay.
+A. Policy interface and action generation
+An observation o = (I1:V , ℓ, s) contains V camera images,
+tokenized instruction ℓ, and robot state s. A policy with
+parameters θ predicts an action chunk A ∈RH×da of H
+actions with da command dimensions. The client executes the
+first S actions, with 1 ≤S ≤H, before observing again: H
+is the prediction horizon, and S is the execution horizon. An
+iterative head uses T ≥1 solver steps to generate one chunk.
+Iterative policies compute observation-dependent condition-
+ing C = Fθ(o) and refine an initial noise sample X0 ∈RH×da.
+For a flow-matching policy [28], Euler integration gives
+Xk+1 = Xk + (τk+1 −τk)vθ(Xk, τk, C, s),
+(1)
+for k = 0, . . . , T −1. Here vθ is the learned velocity field and
+τ0, . . . , τT is its integration schedule; τk describes generation,
+not physical execution time. Schedules and noise follow
+each checkpoint’s conventions: the implemented SmolVLA
+and π0 [29] paths integrate 1 →0, GR00T-N1.7 integrates
+0 →1, and Evo-1 uses uniform initial noise. Reversing
+the time coordinate requires the corresponding velocity sign
+change. After T steps, output transforms convert XT to actions.
+BitVLA, OpenVLA-OFT, and VLA-Adapter instead regress
+A = Rθ(o) directly. Both paths return a chunk and its
+dimensions through the same interface.
+B. Observation reuse and attention
+Observation tokens form a prefix; candidate-action tokens
+form a suffix. The supported iterative policies keep prefix
+computation independent of the changing actions, allowing
+its features and projections to be reused across solver steps.
+For π0, each layer caches prefix keys and values for joint
+attention with the changing suffix. SmolVLA alternates joint-
+and cross-attention, with extra projections for cross-attention.
+GR00T-style heads cache projections of backbone features in a
+separate action transformer. These architecture-specific tensors
+form the collection C.
+For a conditioning sequence Z in C, a cross-attention head
+caches KC = ZWK and VC = ZWV and computes
+Attn(Q, KC, VC; M) = softmax
+QK⊤
+C
+√dk
++ M
+
+VC.
+(2)
+The equation describes one attention head: Q contains action
+queries, WK, WV are learned projections, and dk is the key
+dimension. The additive mask M is zero for visible keys
+and −∞for masked keys. Softmax operates over keys. Joint-
+attention layers append suffix keys and values; adapters preserve
+model-specific masks, positions, and state-token placement.
+Cached conditioning is reused only within a request; each
+new observation refreshes its values. For unchanged shapes,
+graphs and buffers persist across requests, avoiding construction
+and allocation overhead. Supported backends also reduce
+dispatch overhead through compilation or graph capture, which
+records GPU operations for replay. If conditioning takes
+time P and each expert step takes time E, model latency
+is approximately
+Lmodel(T) ≈P + TE.
+(3)
+At fixed shape and precision, the idealized speedup over recom-
+puting conditioning at every solver step is T(P +E)/(P +TE),
+between 1 and T for positive costs, excluding transfer and
+scheduling.
+
+
+===== PDF PAGE 3 =====
+Client: Python
+Robot/Simulator
+- Observation
+- Configuration
+- Statistics
+- Instruction
+vla.cpp Runtime (C++)
+Model Bundle
+     llama.cpp (ggml backend)
+Hardware Backends
+CUDA
+CPU  (AVX/NEON)
+- model.gguf
+- mmproj-model.gguf
+Protobuf +
+ZeroMQ
+(Request)
+Protobuf +
+ZeroMQ
+(Response)
+Unified
+Protocol
+Cross-attn
+KV Cache
+Solver
+Loop
+Ternary
+Kernel
+             One Runtime      One protocol     One bundle format     Eleven Models
+Fig. 2. Architecture of vla.cpp. The C++ server loads GGUF weights and returns action chunks; the client owns sensing and control. Adapters select
+model-specific computation. CUDA and CPU illustrate the backend layer; Metal, SYCL, and OpenVINO use the same runtime interface.
+C. Packaging and robot integration
+GGUF stores weights, architecture metadata, and supported
+normalization statistics; vision weights may occupy a compan-
+ion file. A new policy adds an adapter, converter, and runtime
+registration. CPU, CUDA, Metal, SYCL, and OpenVINO builds
+share tensor interfaces, with model coverage determined by
+operator support and precision.
+The C++ server retains model weights and handles syn-
+chronous requests through ZeroMQ and Protocol Buffers.
+Requests contain images, token IDs, state, and optional noise
+and masks; responses contain action chunks, dimensions, and
+timings, or an error. A client handles tokenization, sensing,
+command mapping, and replay. Input normalization and inverse
+output transforms follow the reference pipeline, assigned to
+the adapter or client to avoid duplicate or omitted transforms.
+Clients may use Python; model execution is C++.
+D. Ternary tensor-core execution
+BitVLA weights use scaled ternary values qnj ∈{−1, 0, 1},
+packed four two-bit codes per byte. The CUDA path quantizes
+each activation row xm to signed 8-bit integers:
+αm = max(∥xm∥∞, 10−5)
+127
+,
+amj = clip[−128,127]
+
+round xmj
+αm
+
+,
+ymn = αmβg(n)
+X
+j
+amjqnj.
+(4)
+Here m indexes activation rows, j and n index input and
+output channels, and βg(n) is the checkpoint scale for out-
+put group g(n). Packed weight tiles are decoded in shared
+memory; activation tiles are reused across outputs. Products
+accumulate in 32-bit integers and are scaled to bfloat16 (BF16),
+a 16-bit floating-point format. Rounding uses nearest-even
+ties; the output equation describes the scaled product before
+BF16 conversion. The baseline uses dp4a dot products on
+CUDA cores; our multi-row path uses integer matrix-multiply–
+accumulate (IMMA) tensor-core instructions, adapting packed-
+weight techniques [20], [21], [30] to BitVLA’s shapes and
+activation conventions.
+E. Numerical validation
+The prediction-check tool fixes weights, images, tokens,
+state, noise, masks, schedules, and transforms while comparing
+runtime actions A with reference actions bA. Intermediate
+tensors localize discrepancies. We report maximum absolute
+and relative root-mean-square (RMS) error:
+e∞= max
+i
+|Ai −bAi|,
+erel = ∥A −bA∥2
+∥bA∥2
+.
+(5)
+The norms are Euclidean norms of flattened action tensors,
+and i indexes their entries. When the reference norm is zero,
+relative error is undefined and we report absolute error. Both
+outputs must share a representation and channel units. Precision
+changes are evaluated separately from implementation checks;
+closed-loop rollouts measure their behavioral consequences.
+IV. EVALUATION
+A. Experimental setup
+We measure task success on LIBERO-Object [31], a simu-
+lation benchmark with ten language-conditioned manipulation
+tasks. The eleven-model evaluation uses 100 episodes per
+model (Table I); a separate seven-model device study uses
+200 episodes per model and its own execution horizons
+(Table III). Incomplete episodes count as failures in both studies.
+Reference rates for π0 and GR00T-N1.5/N1.6/N1.7 come from
+our PyTorch reproductions. Other reference rates come from
+published results and provide context rather than matched-
+checkpoint comparisons.
+We report 95% Wilson confidence intervals for success
+proportions. These intervals describe episode-level binomial
+uncertainty within the evaluated tasks; they exclude variation
+across training seeds and task distributions. Success-rate
+comparisons are descriptive; numerical agreement is checked
+separately on fixed inputs.
+Latency is measured at three boundaries: model execution,
+server prediction, and the client’s complete request–response
+cycle. For latency L seconds at the stated measurement
+boundary and S executed actions per request, the amortized
+inference time is L/S and the corresponding throughput is S/L.
+These quantities exclude the time spent executing actions on
+
+
+===== PDF PAGE 4 =====
+the robot. Memory measurements distinguish GPU allocation,
+process resident set size (RSS), and total system memory use.
+On Jetson, the CPU and GPU share memory, and process RSS
+alone omits some accelerator allocations.
+The cross-platform profiles use an RTX 3060 with 12 GB
+memory, an Apple M4 with 24 GB memory, and an Intel
+Arc integrated GPU through OpenVINO. The device study
+additionally evaluates Jetson AGX Orin and the 8 GB Orin
+Nano. Model subsets and timing statistics are specified for
+each experiment.
+B. Task success and hardware coverage
+Table I covers all eleven supported models. Ten achieve
+success rates within 3.2 percentage points of the corresponding
+reference rate. GR00T-N1.6 achieves 88% against 99% for its
+PyTorch reference; the cause of this gap remains unresolved.
+Similar success rates do not establish numerical equivalence,
+particularly when reference protocols differ. The reference rates
+for SmolVLA, Evo-1, VLA-JEPA, VLA-Adapter, OpenVLA-
+OFT, and BitVLA come from their model reports [4], [6]–[8],
+[11], [12]; the π0.5 rate is the OpenPI reference reported in
+LeRobot’s documentation [32].
+a) Additional tasks: A separate evaluation of BitVLA and
+GR00T-N1.7 uses 200 episodes per model per suite across all
+four LIBERO suites (Table II). Both obtain their lowest rate on
+Long, which requires longer task sequences. On SimplerEnv’s
+WidowX tasks [33], GR00T-N1.6 at 252-pixel input achieves
+80% on “put carrot on plate” and 70% on “put spoon on towel.”
+b) Backend coverage: Table I includes CUDA, Metal,
+and OpenVINO profiles, with coverage varying by model.
+CPU checks on an eight-thread i9-14900HX return actions in
+2141, 2931, 3341, 4888, 7888, and 8966 ms for SmolVLA,
+GR00T-N1.7, N1.6, N1.5, π0, and Evo-1, respectively, at 1.4–
+6.1 GiB peak RSS. The tested packed BitVLA configuration
+uses CUDA. Separate M4 Metal trials yield 374 ms and 9/10
+successes for SmolVLA, 1164 ms and 8/10 for π0, and 539 ms
+and 10/10 for GR00T-N1.7. On an Intel Arc A380, SYCL
+reduces request latency relative to its Ryzen 5 host from 1920
+to 630 ms for SmolVLA, 7695 to 1176 ms for Evo-1, and
+2994 to 517 ms for VLA-Adapter. Maximum absolute action
+difference is 2.9 × 10−3 against CPU outputs with magnitude
+up to 0.99.
+C. Inference latency
+Table IV compares seven models on an RTX 3090 against
+eager PyTorch and torch.compile in default mode. Eager
+execution dispatches operations as the model runs; compi-
+lation optimizes groups of operations before execution. The
+comparison holds checkpoint, precision, and inputs fixed and
+averages 200 timed calls after warmup, excluding transport and
+image serialization. Relative to eager execution, the measured
+speedup is 1.02–6.21×. Compilation closes much of this gap.
+Against the faster of the two PyTorch configurations, vla.cpp
+achieves similar latency for four models and speedups of 1.18×,
+1.26×, and 1.84× for SmolVLA, GR00T-N1.5, and BitVLA,
+respectively.
+For GR00T-N1.7, compilation allows eager fallback via
+suppress_errors [34]. The timing includes any fallback
+taken by that configuration.
+A separate RTX 5070 test (median of 100 predictions, trans-
+port excluded) gives 74.11 ms for SmolVLA versus 175.99 ms
+with eager PyTorch and 76.26 ms with graph-captured PyTorch.
+GR00T-N1.7 gives 101.38 ms versus 101.67 ms with eager
+PyTorch; no captured result was obtained in that configuration.
+A matched GR00T-N1.7 comparison on an RTX PRO
+Blackwell 1000 favors TensorRT: median latency is 70.5 ms
+against 130.2 ms for vla.cpp, a 1.85× speedup. Success
+counts are 98/100 and 96/100, respectively, with checkpoint,
+input configuration, action horizon, and precision held fixed.
+TensorRT provides the faster deployment for this configuration,
+while vla.cpp provides a shared implementation across
+processor backends.
+D. Memory footprint and ternary acceleration
+Memory capacity limits which policies can run onboard.
+Five of the seven models in Table III load on the 8 GB Orin
+Nano. GR00T-N1.6/N1.7 exceed the available memory in this
+configuration, and GR00T-N1.5 and π0 require the simulator
+to run on another machine.
+BitVLA completes 200/200 LIBERO-Object episodes on
+the Nano, with 2199 MiB peak process RSS. Peak system
+memory use is 6504 MiB, an increase of 4533 MiB over
+the initial baseline. These system measurements include the
+surrounding workload and cannot be attributed entirely to model
+execution. On RTX 3060 the measured device allocation is
+1312 MiB (1.28 GiB). Process RSS therefore understates the
+Nano deployment’s total memory use.
+Packing ternary weights reduces the model file from 5.6
+to 1.34 GiB and transient host allocation during loading from
+11.1 to 1.15 GiB. This storage change leaves latency unchanged
+when the arithmetic implementation is held fixed. Replacing
+the dp4a path with the IMMA implementation reduces client
+inference time per executed action from 172.8 to 37.85 ms
+on RTX 3060 and from 406.6 to 101.11 ms on AGX Orin:
+4.57× and 4.02×, respectively, at the same replay setting.
+Both comparisons use S = 8 and include client processing and
+transport. Task success remains 100%. Thus compact storage
+reduces the loading footprint, while tensor-core execution
+reduces inference time.
+a) Other weight precisions: Table V evaluates GGUF
+Q8_0 and Q4_0 quantization for GR00T-N1.7, including
+variants that also quantize the vision tower. The most compact
+file is 4556.0 MB versus 6292.4 MB for BF16, with a 1.144×
+fixed-input speedup. Plain Q4_0 achieves 190/200 successes
+versus 196/200 for BF16: a −3.0 percentage-point difference
+with an approximate 95% interval of [−7.1, +0.8] under
+independent sampling. Q4_0 with vision quantization reaches
+195/200 despite similar relative RMS error. Fixed-input error
+alone does not predict these task-success rates.
+E. Solver steps and execution costs
+To examine the fixed and repeated costs in Eq. (3), we
+vary GR00T-N1.7’s solver steps over T ∈{1, 2, 4, 8, 16} on
+
+
+===== PDF PAGE 5 =====
+TABLE I
+ELEVEN-MODEL LIBERO-OBJECT EVALUATION (100 EPISODES/MODEL) AND SEPARATE PLATFORM PROFILES. SUCCESS: PERCENT [95% WILSON
+INTERVAL]; REF.: PUBLISHED RATE OR PYTORCH REPRODUCTION (∗). INPUT: IMAGE SIDE LENGTH (PIXELS); S: EXECUTED ACTIONS PER REQUEST.
+TIMING: REQUEST P90 (90TH PERCENTILE)/VISION-STAGE LATENCY (MS). CUDA MEMORY: DEVICE ALLOCATION/HOST RSS; METAL AND OPENVINO
+(OV): RSS (MIB). DEVICES: RTX 3060, APPLE M4, AND INTEL ARC IGPU. –: UNMEASURED.
+CUDA
+Metal
+OV
+Model
+Input/S
+Success [95% CI]
+Ref.
+P90/Vision
+GPU/Host
+P90/Vision
+RSS
+P90/Vision
+RSS
+SmolVLA
+512/1
+96 [90.2, 98.4]
+96.0
+98.9/47.7
+1322/735
+330.6/186.3
+1380
+391.6/44.8
+1069
+Evo-1
+448/8
+96 [90.2, 98.4]
+97.7
+180.0/56.6
+1574/822
+775.7/328.0
+1620
+585.7/183.6
+1200
+π0
+224/50
+82 [73.3, 88.3]
+79.0∗
+203.6/40.2
+5480/833
+1123.5/189.8
+5530
+779.6/83.9
+5060
+π0.5
+224/10
+96 [90.2, 98.4]
+98.2
+254.1/45.9
+5938/729
+1198.2/198.1
+5987
+568.1/37.7
+5490
+GR00T-N1.5
+224/16
+95 [88.8, 97.8]
+95.0∗
+95.2/23.2
+4830/1436
+423.2/98.9
+6841
+249.1/28.3
+5550
+GR00T-N1.6
+224/16
+88 [80.2, 93.0]
+99.0∗
+91.3/23.8
+5918/1441
+389.9/99.8
+7144
+167.3/37.7
+4480
+GR00T-N1.7
+256/16
+99 [94.6, 99.8]
+99.0∗
+93.8/21.7
+6288/1417
+385.0/87.3
+7442
+299.8/56.8
+5890
+VLA-JEPA
+224/7
+100 [96.3, 100]
+99.6
+64.2/22.3
+3986/627
+258.2/87.3
+4034
+151.2/55.3
+3690
+VLA-Adapter
+224/8
+96 [90.2, 98.4]
+99.2
+82.1/44.1
+2864/1063
+332.4/189.1
+3697
+239.3/121.5
+2590
+OpenVLA-OFT
+224/8
+97 [91.5, 99.0]
+98.4
+–/–
+–/–
+1719.9/194.0
+15457
+482.7/125.2
+14040
+BitVLA
+224/8
+100 [96.3, 100]
+99.6
+62.0/12.0
+1312/1072
+–/–
+–
+–/–
+–
+101
+102
+103
+FLOP/byte
+100
+101
+TFLOP/s
+ridge  I = 71
+memory bound
+compute bound
+RTX 3060
+5%
+50%
+23%
+4%
+46%
+67%
+67%
+5%
+101
+102
+103
+FLOP/byte
+100
+101
+TFLOP/s
+ridge  I = 104
+memory bound
+compute bound
+AGX Orin
+3%
+27%
+11%
+2%
+27%
+31%
+31%
+3%
+BitVLA (vla.cpp kernel)
+BitVLA (bitnet.cpp kernel)
+SmolVLA
+pi0
+Evo-1
+GR00T N1.5
+GR00T N1.6
+GR00T N1.7
+roofline = min(compute, BW × I)
+Fig. 3. Estimated arithmetic intensity and throughput. Compute ceilings are measured GEMM rates of 25.6 and 21.3 TFLOP/s; bandwidth ceilings are 360 and
+204.8 GB/s for RTX 3060 and AGX Orin. Point labels give achieved throughput as a fraction of the ceiling. Placement depends on FLOP and byte accounting.
+TABLE II
+FOUR-SUITE EVALUATION: SUCCESS (%) [95% WILSON INTERVAL], 200
+EPISODES/MODEL/SUITE. BITVLA PUBLISHED RATES [7] ARE
+CONTEXTUAL REFERENCES.
+Suite
+BitVLA Ref.
+GR00T-N1.7
+Spatial 94.5 [90.4, 96.9] 97.4 96.0 [92.3, 98.0]
+Object
+100 [98.1, 100] 99.6 98.0 [95.0, 99.2]
+Goal
+92.5 [88.0, 95.4] 94.4 97.5 [94.3, 98.9]
+Long
+83.5 [77.7, 88.0] 87.6 89.0 [83.9, 92.6]
+RTX 3060 (Table VI). Vision time remains between 18.5 and
+18.9 ms, while backbone-plus-head time increases from 19.6
+to 107.5 ms. A linear fit to the latter gives 13.9 + 5.8T ms.
+Including vision, the fit corresponds to approximately 32.6 ms
+of fixed work and 5.8 ms per solver step within the tested
+range. Client-side fits are approximately 54 + 6.2T ms for
+vla.cpp and 67+7.3T ms for PyTorch. Success ranges from
+95/100 to 99/100 for the runtime and from 94/100 to 98/100
+for PyTorch across the sweep. Relative RMS error against
+TABLE III
+SEVEN-MODEL DEVICE STUDY WITH PLATFORM-SPECIFIC SOFTWARE
+REVISIONS. PLATFORM CELLS GIVE CLIENT INFERENCE TIME PER
+EXECUTED ACTION L/S (MS), INCLUDING PREPROCESSING AND
+TRANSPORT, FOLLOWED BY SUCCESSES OUT OF 200. π0: S = 32 ON
+RTX/AGX, S = 50 ON NANO. RSS: NANO PEAK PROCESS RSS (MIB).
+†REMOTE SIMULATOR. OOM: OUT OF MEMORY.
+Model
+S RTX 3060 AGX Orin Orin Nano RSS
+SmolVLA
+4 28.16/181
+65.41/181 141.81/176 2031
+BitVLA
+8 37.85/200 101.11/200 355.65/200 2199
+Evo-1
+8 63.60/189 131.01/191 458.84/195 2135
+GR00T-N1.5
+16 14.17/192
+28.78/195 84.76/192† 5975
+π0
+32/50
+9.74/175
+27.90/171 39.10/161† 6068
+GR00T-N1.6
+16 10.29/173
+26.70/180
+OOM
+–
+GR00T-N1.7
+16 10.26/196
+26.84/197
+OOM
+–
+the T = 4 output is 0.229 at T = 1 and 0.032–0.048 at
+T ∈{8, 16}; this comparison measures sensitivity to solver
+steps, not agreement with PyTorch. At T = 1, the maximum
+absolute action difference from the T = 4 output is 0.93 despite
+99/100 successful episodes.
+
+
+===== PDF PAGE 6 =====
+TABLE IV
+SERVER-SIDE LATENCY (MS) ON RTX 3090: MEAN OF 200 CALLS AFTER
+WARMUP. COMPILE: PYTORCH DEFAULT MODE. ‡EAGER FALLBACK
+ENABLED. SPEEDUP: FASTER PYTORCH LATENCY DIVIDED BY OURS.
+Model
+Ours
+Eager
+Compile
+Speedup
+SmolVLA
+55.8
+174.1
+65.9
+1.18×
+π0
+97.9
+99.4
+99.7
+1.02×
+Evo-1
+142.3
+161.6
+142.5
+1.00×
+GR00T-N1.5
+75.4
+100.5
+94.7
+1.26×
+GR00T-N1.6
+61.2
+76.0
+61.1
+1.00×
+GR00T-N1.7
+59.9
+66.1
+60.1‡
+1.00×
+BitVLA
+51.5
+319.7
+94.6
+1.84×
+TABLE V
+GR00T-N1.7 QUANTIZATION, RTX 3060. SUCCESS: LIBERO-OBJECT,
+200 EPISODES/CONFIGURATION, S = 16. SPEEDUP AND RELATIVE RMS
+ERROR erel USE FIXED INPUTS; ERROR COMPARES 5280 ACTION VALUES
+WITH BF16. +V ALSO QUANTIZES VISION.
+Weights
+File (MB) Speedup (×)
+erel
+Success
+BF16
+6292.4
+1.000
+0 196/200
+Q8_0
+5537.4
+1.077 0.0043 197/200
+Q4_0
+5134.8
+1.081 0.0480 190/200
+Q8_0+V
+5160.0
+1.131 0.0050 195/200
+Q4_0+V
+4556.0
+1.144 0.0490 195/200
+TABLE VI
+GR00T-N1.7 SOLVER SWEEP, RTX 3060. SUCCESS: RUNTIME/PYTORCH
+(%), 100 EPISODES PER STACK AND SETTING. TIMES:
+VISION/BACKBONE-PLUS-HEAD (MS). RELATIVE RMS ERROR erel
+COMPARES 5280 FIXED-INPUT ACTION VALUES WITH THE RUNTIME’S
+T = 4 OUTPUT.
+T
+Success
+Times (ms)
+erel
+1
+99/96
+18.49/19.60
+0.2290
+2
+95/98
+18.83/25.79
+0.0684
+4
+98/94
+18.68/37.21
+0
+8
+98/95
+18.68/60.54
+0.0321
+16
+95/97
+18.86/107.50
+0.0483
+The balance between fixed and repeated work varies by
+model. On RTX 5070, vision and backbone respectively account
+for 38% and 14% of SmolVLA execution time (T = 10), 31%
+and 21% for GR00T-N1.6 (T = 4), and 21% and 54% for π0
+(T = 10). The combined shares are 52%, 52%, and 75%; for
+the direct-head BitVLA, the share is approximately 99.5%. The
+action expert thus takes nearly half the time for SmolVLA and
+GR00T-N1.6 even with cached observation features. GR00T-
+N1.7’s separate RTX 3060 sweep attributes 58% to vision plus
+backbone and 42% to the expert at T = 4.
+Roofline analysis [22], [35] relates these costs to arithmetic
+intensity, the number of operations per byte transferred.
+For intensity I in FLOPs/byte, the roofline model bounds
+throughput by min(Pmax, BI), where B is memory bandwidth
+in bytes/s and Pmax is peak arithmetic throughput in FLOP/s.
+Dense backbone operations reuse weights across many tokens,
+whereas a small action expert may have lower intensity. Figure 3
+places the models relative to measured matrix-multiplication
+(GEMM) ceilings and nominal bandwidth. The resulting ridge
+points are 71 and 104 FLOPs/byte for RTX 3060 and AGX Orin;
+bandwidth estimates of 300 and 150 GB/s move them to 85 and
+142. Prefix intensity estimates of 256–530 FLOPs/byte exceed
+these ridges, whereas the expert estimate is approximately
+50. These estimates depend on FLOP and memory-traffic
+accounting; proximity to a ceiling alone does not establish
+resource saturation.
+F. Sensitivity to positional-index precision
+SmolVLA illustrates how a small implementation difference
+can change policy behavior. Its vision encoder maps image-
+patch coordinates to discrete indices, which select learned
+positional embeddings. Computing the coordinates at a different
+precision can move a value across an index boundary and
+select another embedding. Matching the half-precision reference
+reduces the position-embedding relative error from 0.32 to
+0.003. On LIBERO-Object task 0, placing a soup container in
+a basket, success improves from 2/10 to 9/10 episodes.
+The maximum absolute action difference is approximately
+1.97 after denormalization, concentrated on the gripper channel.
+This magnitude is large enough to reverse the gripper command.
+Matching the index precision also reduces this maximum
+difference below 10−2. The values are simulator command
+units, not physical displacements. A separate SmolVLA solver
+diagnostic finds the maximum absolute action difference rising
+from 0.26 at one Euler step to 1.05 at eight; it uses a different
+configuration from the 1.97 maximum. The example shows
+why numerical validation must include discrete preprocessing
+decisions as well as floating-point network operations.
+For comparison, GR00T-N1.6 uses interpolated position
+embeddings and achieves 10/10 successes in both tested
+precision configurations, with an action difference of roughly
+0.003. The policies differ in weights and architecture as well
+as positional operations. A Metal precision check reduces fixed-
+input action discrepancy from 2.0×10−3 to 8.3×10−5 by using
+32-bit vision and language towers, adding 33 ms and 672 MiB.
+These cases motivate checking the complete numerical path
+on each backend.
+G. Physical deployment and execution horizon
+We evaluate the runtime on a UR10e manipulator and an
+ALOHA robot using synchronous chunked control.
+a) UR10e deployment: A UR10e runs SmolVLA fine-
+tuned on 80 demonstrations of the cup pick-and-place task
+in Fig. 4. The client executes S = 25 actions at 20 Hz, then
+waits for the next chunk. Across four backends, round-trip
+latency ranges from 111.4 to 3652.9 ms, approximately 33×
+(Table VII). The effective rate, measured as executed actions
+per wall-clock second, falls from 17.7 to 5.0 Hz. In a blocking
+loop, each cycle contains both the request time and the action-
+execution time, giving
+fexec ≈
+S
+Lrt + S∆t,
+(6)
+where Lrt is round-trip latency and ∆t is the interval between
+actions; other overhead is neglected. This rate includes robot
+execution, unlike inference throughput S/Lrt.
+
+
+===== PDF PAGE 7 =====
+Move to the box
+Pick up the cup
+Drop the cup down
+Fig. 4. UR10e cup pick-and-place task: grasp the cup, carry it to the basket, and release it. Across the 80 evaluated rollouts, all failures occur at release.
+TABLE VII
+UR10E DEPLOYMENT WITH SMOLVLA: S = 25 AND 20 EPISODES PER
+BACKEND. SUCCESS: COUNT/20 [95% WILSON INTERVAL IN %]. fexec:
+EXECUTED ACTIONS PER WALL-CLOCK SECOND. METAL AND RYZEN
+INCLUDE AN APPROXIMATELY 161 MS NETWORK COMPONENT. METAL
+USES 32-BIT FLOATING-POINT VISION AND LANGUAGE COMPUTATIONS.
+Backend
+Round trip (ms) Success [95% CI] fexec (Hz)
+CUDA, RTX 5070 laptop
+111.4 15/20 [53.1, 88.8]
+17.7
+Metal, Mac Mini M4
+582.0 12/20 [38.7, 78.1]
+12.8
+CPU, i9-14900HX
+2164.4 12/20 [38.7, 78.1]
+7.1
+CPU, Ryzen 7 6850HS
+3652.9 14/20 [48.1, 85.5]
+5.0
+Success ranges from 12/20 to 15/20 across backends. All
+80 rollouts grasp and carry the cup to the basket; the 27
+failures occur at release. This common failure mode reduces
+the sensitivity of binary success to latency effects. Mean steps to
+grasp are 335±26, 374±44, 329±41, and 348±26 for CUDA,
+Metal, i9, and Ryzen, respectively (mean ± standard deviation).
+The fraction of wall time blocked on prediction increases
+from 8% to 73% between the fastest and slowest settings.
+The experiment demonstrates cross-backend operation, with
+differences in machine, network path, and, for Metal, numerical
+precision. In a separate same-machine engine comparison, a
+1.56× latency increase coincides with 111 fewer steps to first
+grasp (Welch t = −8.7, 27 degrees of freedom). The delay-
+injection study below holds hardware and precision fixed.
+An embedded ALOHA deployment runs GR00T-N1.6 on
+AGX Orin at approximately 470 ms per predicted chunk, with
+H = 8 and S = 7. The first task places all blocks on the
+table into a white box; the second places trash into a box
+and then a banana onto a white dish. They achieve 18/20 and
+17/20 successes, respectively, with mean completion times of
+approximately 49 and 28 s over successful trials and a 1.3 s
+replan period.
+b) Controlled latency injection: To isolate inference delay
+from hardware and precision changes, we insert an artificial
+delay after GR00T-N1.7 inference on an RTX 4070 and
+before delivering each chunk to ALOHA. Table VIII reports
+ten episodes per condition. Success remains 9/10 or 10/10
+over delays from 0 to 2000 ms; average executed steps do
+not increase monotonically. The ten-episode samples provide
+limited sensitivity to changes near 100% success. Executed
+TABLE VIII
+CONTROLLED DELAY INJECTION ON ALOHA WITH GR00T-N1.7 (RTX
+4070). DELAY IS ADDED AFTER INFERENCE. EACH CONDITION USES TEN
+EPISODES. STEPS: MEAN EXECUTED ACTIONS PER EPISODE, EXCLUDING
+WAITING TIME.
+Delay (ms)
+Steps
+Success
+95% CI (%)
+0
+97.6
+10/10
+[72.2, 100]
+150
+93.2
+10/10
+[72.2, 100]
+330
+90.8
+10/10
+[72.2, 100]
+530
+96.8
+9/10
+[59.6, 98.2]
+1000
+99.6
+9/10
+[59.6, 98.2]
+2000
+92.4
+10/10
+[72.2, 100]
+steps also exclude time spent waiting, so similar step counts
+do not imply similar completion times.
+c) Execution horizon in simulation: The execution hori-
+zon controls how long the robot acts before receiving new
+visual feedback. We vary S for SmolVLA on LIBERO-Object
+with H = 50, holding the checkpoint, seed, and observation
+pipeline fixed and evaluating 50 episodes per setting on Orin
+Nano (Fig. 5). Median inference latency ranges from 353 to
+457 ms. Success varies non-monotonically for S ≤32, reaching
+49/50 at S = 16, and falls to 19/50 at S = 50. At the latter
+setting, the robot executes the complete predicted chunk before
+observing again, although it still replans between chunks.
+An exploratory two-sided Fisher exact test gives p = 0.0078
+for S = 16 versus S = 32, assuming independent episodes and
+before adjustment for multiple comparisons. The decline at
+S = 50 supports refreshing observations within the predicted
+horizon for this policy and task suite. Increasing S amortizes
+inference over more actions, but also delays feedback. Runtime
+comparisons should therefore specify both S and solver steps
+T, since they affect different parts of the computation and
+control loop.
+V. LIMITATIONS AND CONCLUSION
+Evaluation coverage varies across models and backends,
+and published reference rates may use different checkpoints
+or protocols. GR00T-N1.6’s LIBERO-Object gap remains
+unresolved. The largest tested models exceed the Nano’s
+available memory, the ternary tensor-core path is CUDA-
+specific, and CPU inference is too slow for many control
+
+
+===== PDF PAGE 8 =====
+1
+2
+4
+8
+16
+32
+50
+Replan interval S (executed steps per inference call)
+0
+20
+40
+60
+80
+100
+Task success (%)
+Task success
+0
+20
+40
+60
+80
+100
+120
+Throughput
+Inference throughput (Hz)
+Full chunk
+S = H
+S
+Median
+P95
+S/L Success
+(ms)
+(ms)
+(Hz)
+(%)
+1
+358.4 370.5
+2.8
+82
+2
+352.7 363.4
+5.7
+86
+4
+356.6 383.2
+11.2
+94
+8
+391.7 429.9
+20.4
+88
+16
+447.0 463.3
+35.8
+98
+32
+456.7 466.8
+70.1
+80
+50
+457.0 467.9 109.4
+38
+Fig. 5. SmolVLA execution-horizon sweep: LIBERO-Object on Orin Nano, H = 50, 50 episodes/setting. Error bars are 95% Wilson intervals. L is the
+reported inference latency, excluding transport; throughput S/L also excludes action execution. P95: 95th percentile. At S = H, the policy receives new
+observations between chunks but not within a chunk.
+settings. The robot studies use small samples in quasi-static
+scenes; dynamic manipulation requires further evaluation.
+vla.cpp provides a common execution system for eleven
+VLA models across heterogeneous processors. It preserves
+architecture-specific computation while sharing model loading,
+tensor execution, and serving. The experiments show that
+compact storage, efficient kernels, and reference-matched
+computation address distinct requirements of robot deployment.
+Separating prediction cost from the execution horizon clarifies
+the tradeoffs when selecting a policy, hardware, and control
+configuration.
+REFERENCES
+[1] G. Gerganov et al., “llama.cpp,” https://github.com/ggml-org/llama.cpp,
+2023.
+[2] MLC team, “MLC-LLM,” https://github.com/mlc-ai/mlc-llm, 2023–2025.
+[3] K. Black et al., “π0: A Vision-Language-Action Flow Model for General
+Robot Control,” arXiv:2410.24164, 2024.
+[4] M. Shukor et al., “SmolVLA: A Vision-Language-Action Model for
+Affordable and Efficient Robotics,” arXiv:2506.01844, 2025.
+[5] NVIDIA, “Isaac GR00T,” https://github.com/NVIDIA/Isaac-GR00T,
+2025.
+[6] M. J. Kim, C. Finn, and P. Liang, “Fine-Tuning Vision-Language-Action
+Models: Optimizing Speed and Success,” arXiv:2502.19645, 2025.
+[7] H. Wang et al., “BitVLA: 1-bit Vision-Language-Action Models for
+Robotics Manipulation,” arXiv:2506.07530, 2025.
+[8] Y. Wang et al., “VLA-Adapter: An Effective Paradigm for Tiny-Scale
+Vision-Language-Action Model,” arXiv:2509.09372, 2025.
+[9] M. J. Kim et al., “OpenVLA: An Open-Source Vision-Language-Action
+Model,” arXiv:2406.09246, 2024.
+[10] Physical Intelligence et al., “π0.5: A Vision-Language-Action Model
+with Open-World Generalization,” arXiv:2504.16054, 2025.
+[11] T. Lin et al., “Evo-1: Lightweight Vision-Language-Action Model with
+Preserved Semantic Alignment,” arXiv:2511.04555, 2025.
+[12] J. Sun et al., “VLA-JEPA: Enhancing Vision-Language-Action Model
+with Latent World Model,” arXiv:2602.10098, 2026.
+[13] J. Williams, K. D. Gupta, R. George, and M. Sarkar, “LiteVLA-Edge:
+Quantized On-Device Multimodal Control for Embedded Robotics,”
+arXiv:2603.03380, 2026.
+[14] ——, “Lite VLA: Efficient Vision-Language-Action Control on CPU-
+Bound Edge Robots,” arXiv:2511.05642, 2025.
+[15] A. Akbari et al., “ActQuant: Sub-4-bit Action-Guided Quantization for
+Vision–Language–Action Models,” arXiv:2605.24011, 2026, version 3.
+[16] T. Jülg et al., “VLAgents: A Policy Server for Efficient VLA Inference,”
+arXiv:2601.11250, 2026.
+[17] X. Li, H. Tang, X. Ding, W. Wang, T. Cao, and Y. Liu, “OxyGen:
+Unified KV Cache Management for VLA Inference under Multi-Task
+Parallelism,” arXiv:2603.14371, 2026.
+[18] NVIDIA, “TensorRT: A high-performance deep learning inference SDK,”
+https://github.com/NVIDIA/TensorRT, 2026, version 10.x.
+[19] ——, “TensorRT Edge-LLM: Official Support Matrix,” Online documen-
+tation, 2026.
+[20] L. Wang, L. Ma, S. Cao, Q. Zhang, J. Xue et al., “Ladder: Enabling
+Efficient Low-Precision Deep Learning Computing through Hardware-
+aware Tensor Transformation,” in Proc. USENIX OSDI, 2024.
+[21] Microsoft, “BitBLAS: A Library to Support Mixed-Precision Matrix
+Multiplications for Quantized LLM Deployment,” https://github.com/
+microsoft/BitBLAS, 2024.
+[22] W. Jiang, J. Clemons, K. Sankaralingam, and C. Kozyrakis, “How Fast
+Can I Run My VLA? Demystifying VLA Inference Performance with
+VLA-Perf,” arXiv:2602.18397, 2026.
+[23] M. Vishwanathan, S. Subramanian, and A. Raghunathan, “Characterizing
+VLA Models: Identifying the Action Generation Bottleneck for Edge AI
+Architectures,” arXiv:2603.02271, 2026.
+[24] C. Chi, Z. Xu, S. Feng, E. Cousineau, Y. Du, B. Burchfiel, R. Tedrake,
+and S. Song, “Diffusion Policy: Visuomotor Policy Learning via Action
+Diffusion,” in Proc. RSS, 2023.
+[25] T. Z. Zhao, V. Kumar, S. Levine, and C. Finn, “Learning Fine-Grained
+Bimanual Manipulation with Low-Cost Hardware,” in Proc. RSS, 2023.
+[26] K. Black, M. Y. Galliker, and S. Levine, “Real-Time Execution of Action
+Chunking Flow Policies,” arXiv:2506.07339, 2025.
+[27] Y. Lu, Z. Liu, X. Fan, Z. Yang, J. Hou, J. Li, K. Ding, and H. Zhao,
+“FASTER: Rethinking Real-Time Flow VLAs,” arXiv:2603.19199, 2026.
+[28] Y. Lipman, R. T. Q. Chen, H. Ben-Hamu, M. Nickel, and M. Le, “Flow
+Matching for Generative Modeling,” in Proc. ICLR, 2023.
+[29] Physical Intelligence, “π0: A Vision-Language-Action Flow Model,”
+https://github.com/Physical-Intelligence/openpi, 2024.
+[30] Microsoft, “bitnet.cpp: Official Inference Framework for 1-bit LLMs,”
+https://github.com/microsoft/BitNet, 2024.
+[31] B. Liu et al., “LIBERO: Benchmarking Knowledge Transfer for Lifelong
+Robot Learning,” in NeurIPS, 2023.
+[32] Hugging Face LeRobot, “π0.5: LIBERO Benchmark Results,” Online
+documentation, 2026.
+[33] X. Li et al., “Evaluating Real-World Robot Manipulation Policies in
+Simulation,” arXiv:2405.05941, 2024.
+[34] PyTorch Contributors, “torch.compile Troubleshooting,” Online docu-
+mentation, 2026.
+[35] S. Williams, A. Waterman, and D. Patterson, “Roofline: An Insightful
+Visual Performance Model for Multicore Architectures,” Commun. ACM,
+vol. 52, no. 4, 2009.

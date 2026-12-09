@@ -1,0 +1,1367 @@
+
+===== PDF PAGE 1 =====
+Running VLAs at Real-time Speed
+Yunchao Ma1
+Yizhuang Zhou2
+Yunhuan Yang1
+Tiancai Wang1
+Haoqiang Fan1
+1 Dexmal
+2 StepFun
+{myc, yyh, wtc, fhq}@dexmal.com jupiter@stepfun.com
+frame 1
+frame 2
+frame 3
+frame 4
+frame 5
+frame 6
+frame 7
+camera readout
+inference
+movement
+event observed
+action completed
+< 33ms
+66ms
+60ms
+nothing happened
+Figure 1. Grasping a falling pen. The task has a very stringent time constraint. After observing the pen coming, these is only little time before
+the action must be initiated. We implemented 30 FPS inference of VLA model so that all frames in our camera stream can be processed,
+and the end-to-end reaction time can be shorter than 200 ms. This is on par with an average human in this test.
+Abstract
+In this paper, we show how to run π0-level multi-view
+VLA at 30Hz frame rate and at most 480Hz trajectory fre-
+quency using a single consumer GPU. This enables dy-
+namic and real-time tasks that were previously believed to
+be unattainable by large VLA models. To achieve it, we
+introduce a bag of strategies to eliminate the overheads
+in model inference. The real-world experiment shows that
+the π0 policy with our strategy achieves a 100% success
+rate in grasping a falling pen task. Based on the results,
+we further propose a full streaming inference framework
+for real-time robot control of VLA. Code is available at
+https://github.com/Dexmal/realtime-vla.
+1. Introduction
+Learning-based robotic control algorithms are prevailing,
+especially billion-parameter VLA models [2, 3, 16, 18]. De-
+spite their impressive generalization, these models face a
+latency issue. Many real-world tasks, such as grasping a mov-
+ing object, tend to require a quick reaction time. However, a
+forward pass of VLA models typically requires hundreds of
+milliseconds, impeding quick reactions that were expected
+from a dynamic robot. Running less than 33 ms ≈1/30s
+Methods
+1 view
+2 views
+3 views
+naive torch
+105.0 ms
+106.5 ms
+113.9 ms
+openpi/jax
+43.8 ms
+53.7 ms
+67.6 ms
+ours
+20.0 ms
+27.3 ms
+36.8 ms
+Table 1. π0 [2] inference speed comparison on a single RTX 4090.
+The measurements above assume empty prompt text and 63 chunk
+length. We push the inference time to camera frequency.
+is the turning point that enables real-time operation, which
+means all frames of a 30 FPS RGB video stream can be fully
+processed. Even if 34 ms is achieved, we must drop frames
+every now and then during continuous operation. If the event
+we need to detect happens to occur at the dropped frame, the
+latency will be increased by a whole frame time.
+In this paper, we make a crucial observation that VLAs
+are indeed capable of running in real-time under a single con-
+sumer RTX 4090 GPU. After our optimization, we achieve a
+latency of 27.3 ms given two input views, significantly faster
+than “official” inference provided by the openpi [2] project
+(See Tab. 1). The performance gain comes from our engi-
+neering of the inference pipeline. First, we use the CUDA
+graph approach to eliminate all CPU overheads. Then we
+make transformations on the computational graph to reduce
+the total MAC workload or the number of kernel launches.
+1
+arXiv:2510.26742v1  [cs.RO]  30 Oct 2025
+
+
+===== PDF PAGE 2 =====
+After that, we rearrange the memory and tensor operations
+inside individual kernels to better exploit parallelism. With
+all of the above strategies, we successfully push inference
+time to 30 FPS and above, meeting the demand for real-time
+control.
+To verify the effectiveness of our real-time strategy, we
+design a simple proof-of-concept experiment in real world.
+As shown in Fig. 1, two vertically aligned grabbers are made
+to hold a marker pen. After the first grabber above releases
+the pen, the second grabber is required to catch the pen at
+the right time. Hundreds of grasping data is collected by au-
+tomatic rules. The π0 model is trained to control the grabber
+to grasp a pen falling from a higher disturbed position. Such
+a task has a very stringent time constraint. During model
+inference, the π0 model achieves a 100% success rate on the
+job thanks to the largely optimized inference time.
+This result encourages us to rethink how to adopt the
+VLAs into a real-time robot system. Currently, the robotic
+control system mainly includes three layers and there are
+different algorithms operating with a hierarchy of control
+frequencies. The VLAs are believed to live in the layer of
+mid-level control. Controls of higher frequencies, namely
+force or torque control, are believed to be handled by other
+algorithms. However, we find that the VLA itself contains
+different tiers of input and output frequencies. We directly
+map the structure of VLA into a full control algorithm and
+call it the Full Streaming Inference mode. The system is
+capable of generating control signals at maximum 480 Hz.
+It touches the threshold of real-time force control.
+Extending our framework to do more challenging real-
+time tasks remains for future researchers. Researches may
+further introduce the vision-language model (VLM) as the
+System I on top of VLA part with 1-10 Hz frequency for
+high-level scene perception and task planning. They may
+also consider introducing multi-sensory information, such as
+force and visual-tactile, into the action expert for real-time
+action chunking decoding.
+2. Preliminary on π0-level Model
+π0 [2] is an excellent vision-language-action (VLA) policy
+for general robotic manipulation. Hybrid training on both
+robotic and multimodal data is performed for open-world
+generalization [3]. From the perspective of model architec-
+ture, it mainly includes two parts: vision-language model
+(VLM) and action expert (AE).
+VLM backbone is initialized with PaliGemma [1], which is
+a multimodal model with 3B parameters. It is composed of
+a vision encoder SigLIP [22] with 400M parameters and a
+large language model (LLM) Gemma [19] with 2.6B param-
+eters. The representations of PaliGemma are learned from
+large-scale web-data pretraining, providing strong prior for
+parallel action decoding of AE part below.
+AE is coupled with the VLM backbone through the mixture-
+1 view
+2 views
+3 views
+0
+25
+50
+75
+100
+125
+150
+175
+200
+Time (ms)
+105.0
+106.5
+113.9
+35.2
+43.5
+53.9
+28.2
+35.7
+45.8
+20.0
+27.3
+36.9
+13.7
+20.6
+27.6
+naive pytorch
++ cuda graph
++ simplified graph
++ optimized kernels
+roofline
+Figure 2. Breakdown of the model running time. From a plain
+naive pytorch implementation, we show how to reduce redundant
+computation and eliminate CPU overhead (Sec. 3). Then we use
+techniques to optimize the individual kernels (Sec. 4). Finally we
+establish a lower bound (Sec. 5) that is not far from the current
+implementation.
+of-expert (MoE) architecture [15]. The multiview images
+and task prompt are routed to the larger VLM backbone,
+while the states and action noises are routed to the AE. The
+network of AE is downsized from Gemma with smaller
+width and MLP dimension, resulting in 300M parameters.
+AE is modeled through flow matching [12] to produce the
+prediction of action chunking.
+3. Eliminating the Overheads
+In the following sections, we show a step-by-step procedure
+to construct the inference program. Our starting point is
+a plain pytorch nn.Module implementation that literally
+follows the model structure. The measured running time is
+above 100 ms, which is far from our goal. The first steps
+we take focus on some “low hanging fruits” that drastically
+speed up computation by getting rid of CPU overhead (the
+“+cuda graph” entry in Fig. 2) and removing redundant com-
+putation (the “+simplified graph” entry).
+3.1. Removing CPU Overhead
+Nowadays, neural network inference is commonly driven
+by Python code that launches underlying CUDA kernels.
+However, the Python part has significant overhead when the
+number of kernels is large. In π0 model, the total number of
+kernels launched per inference step is estimated to be more
+than a thousand, which makes the CPU issue urgent.
+There are several Ahead-Of-Time (AOT) or Just-In-Time
+(JIT) compilation techniques available. However, we find the
+simplest and most effective way is to use the CUDA graph
+mechanism. In a CUDA graph, we can record the stream of
+2
+
+
+===== PDF PAGE 3 =====
+hidden
+1024
+Q
+2048
+K
+256
+V
+256
+1024x2048
+1024x256
+1024x256
+hidden
+1024
+K
+256
+Q
+2048
+1024x2560
+k
+cache
+(3) QKV fusion
+embed
+1024
+embed
+1024
+embed
+(2) Folding layers in action-time embedding
+32x1024
+action
+32
+hidden
+1024
+concat
+time
+1
+1024x1024
+feature
+1024
+2048x1024
+silu
+action
+32
+hidden
+1024
+32x1024
+1024
+add
+bias[time]
+silu
+feature
+1024
+1024x1024
+V
+256
+v
+cache
+feature
+1024
+norm-ed
+1024
+* affine 
+rms
+1024 x 2560
+hidden
+2560
+(1) Folding RMS norm weight
+feature
+1024
+rms
+1024 x 2560
+hidden
+2560
+* affine 
+Figure 3. Transformations to simplify the computational graph.
+(1) Absorbing RMS affine parameters to the next linear layer; (2)
+Folding linear layers in action-time embedding; (3) Fusing QKV
+as one weight matrix.
+launched kernels during model inference and replay them
+afterwards. During replay, the kernels are launched purely
+by GPU and the driver, removing all Python execution over-
+head. The CUDA graph approach needs to ensure that all
+kernel codes and buffer pointers are constant from run to
+run. In our case of VLA, this can be true, as there are no
+dynamic branches in the underlying transformer blocks. As
+shown in Fig. 2, this speeds up inference by around two fold,
+squeezing out the major part of the inference overhead in
+our naive implementation.
+3.2. Simplifying the Graph
+In the next step, we take a closer look at the network struc-
+ture and spot some computation that can be rewritten in an
+equivalent way but runs faster. In compiler literature this is
+reminiscent to the “constant folding” technique, but in the
+context of model inference there are more that we can do.
+We list all transformations taken and explain them one by
+one (see Fig. 3).
+The first is to fuse the affine parameters in the RMS norm
+layer [23] into the subsequent linear layer. Because both
+operations are linear, we can use the associativity law to
+modify the weights in the linear layer to achieve it. The
+second is to fold the “action time encoder” in the action
+expert. The action value is up-projected to 1024 dimensions
+and concatenated with a projected timestep encoding vector.
+The result is fed into another linear layer. For the action value
+branch, we can fold the two consecutive kernels into one as
+there is no nonlinearity between them. For the time branch,
+as there are only 10 different time steps during inference, we
+can tabulate the result of the linear layer and fuse it all the
+way to the bias vector right before SiLU operation [9]. This
+reduces the number of operators and also saves MACs. The
+third is to fuse QKV projections together. We can combine
+the matrices used in Q, K, and V, to a single large matrix
+and get the individual results back by slicing the resulting
+tensor. This reduces the number of kernels and increases
+parallelization. We can also fuse RoPE [17] operation into
+the matrix multiplication, and precompute the weights used
+in RoPE. As shown in Fig. 2, these modifications reduce the
+inference time by 7-8 ms.
+3.3. Avoiding Other Overheads
+There are other overheads outside the GPU part but are also
+worth mentioning. The first is image resizing, which can be
+as slow as several milliseconds if not implemented correctly.
+For this part, we observe that most camera ISP support many
+different output resolutions. Using a resolution that is close
+to the desired 224×224, e.g. 240×320, helps with this issue.
+Also, carefully writing the resize code by hand reduces in-
+ference time significantly, since we find the implementation
+of JAX version sub-optimal. We measure the time that per-
+forming image resizing under correct implementation takes
+less than 60us on desktop x86 CPU. In the rest of the paper,
+we do not count the time.
+In addition to image resizing, there are other tips for the
+whole inference system. Copying data back and forth be-
+tween CPU and GPU requires pinned memory for optimal
+performance. Making all CPU buffers static can reduce jit-
+ter. Using zero-copying to handle camera frames reduces
+latency. This paper do not go further into these details as
+they are out-of-scope of the paper, but we stress that careful
+implementation in all parts of the system is crucial for an
+end-to-end real-time system.
+4. In-Depth Optimization of the Kernels
+After harvesting the low-hanging fruits, it is time to attack the
+“hard core” parts. The computation graph after simplification
+is shown in Fig. 4. There are 24 GEMM-like operations and
+3
+
+
+===== PDF PAGE 4 =====
+64 x 1024 x 2560
+576 x 256 x 512
+512 x 586 x 256
+64 x 2048 x 1024
+64 x 1024 x 8192
+64 x 4096 x 1024
+64 x 1024 x 32
+63 x 1024 x 1024
+63 x 32 x 1024
+18x
+10x
+512 x 2048 x 2560
+4096 x 256 x 512
+4096 x 512 x 256
+512 x 2048 x 2048
+512 x 2048 x 32768
+512 x 16384 x 2048
+18x
+512 x 1152 x 3456
+512 x 72 x 512
+512 x 1152 x 1152
+512 x 1152 x 4304
+512 x 4304 x 1152
+27x
+512 x 588 x 1152
+512 x 512 x 72
+16x
+16x
+img2col
+layernorm
+attention
+softmax
+shuffle
+shuffle
+residual + bias
+bias
+bias
+layernorm
+bias + gelu
+residual + bias
+512 x 1152
+512 x1152
+rmsnorm
+rope
+shuffle
+softmax
+shuffle
+residual
+rmsnorm
+gate+gelu
+residual
+512 x 2048
+512 x 2048
+rmsnorm
+bias + silu
+bias
+rope
+shuffle
+softmax
+shuffle
+residual
+rmsnorm
+gate+gelu
+residual
+64x1024
+64x1024
+bias
+27x1152
+x3456
+27x1152
+x1152
+27x1152
+x4304
+27x4304
+x1152
+3456
+3456
+3456
+18x2048
+x2560
+18x2048
+x2048
+18x2048
+x32768
+18x16384
+x2048
+512 x 1152 x 2048
+1152x2048
+bias
+2048
+18x1024
+x2560
+18x2048
+x1024
+18x1024
+x8192
+18x4096
+x1024
+1024x32
+32x1024
+1024x1024
+18x512x256x2
+1024
+1024
+17x
+1 x 32 x 1024
+concat
+bias
+observation (2, 3, 224, 224)
+state (32,)
+noise (63, 32)
+language (0, 2048)
+concat
+Figure 4. Computation flow of π0 model. The model consists of a vision encoder (left), LLM (middle) and action expert (right). All
+components can be further decomposed into a series of matmuls and associated scalar operations.
+associated scalar operators in total. Here are some strategies
+for further improvements below.
+4.1. Tuning Tile Parameters of GEMM
+The default pytorch implementation of matmul goes to
+cuBLAS, which dispatches to compiled cutlass kernels ac-
+cording to the matrix dimensions. However, some of the
+kernels do not receive the optimal configuration. We manu-
+ally tuned the tiling strategies using a Triton implementation
+and tabulated the results in Tab. 2, saving about 1.5 ms from
+Triton optimization. Note that transformer in LLM only runs
+17 times, instead of 18, of attention and FFN layers in the
+Table. It is because only the KV caches are passed to the AE,
+so the features of the last layer is not required, which further
+saves about 0.7 ms.
+4.2. Fusing Gated Linear Layers
+In the transformer part of the model, the FFN uses a gated
+up-projection implementation. The feature is multiplied
+by two different weights and the results are combined as
+FC1(x, w1) · GELU(FC2(x, w2)). Here, w1 and w2 are
+the weights for two fully-connected layers FCs. During
+computation, these two matmuls can run parallel, and more
+importantly, their load and store operations can be coalesced.
+After loading one input tile, two weight tiles can be loaded
+for computation. When the results are written back to mem-
+ory, only the combined result is required to be written, which
+reduces the memory operation time and improves tensor
+utilization. In this step, inference performance is further
+improved by 1.7 ms.
+4.3. Partial Split-k
+In the computation graph (see Fig. 4), a special GEMM
+of size 512 × 1152 × 1152 is worth mentioning. The core
+problem of this size is that when using 64 × 64 tile, there
+will be 144 blocks. It is not a multiple of 128, which means
+the blocks fail to be distributed to the 128 SMs in RTX 4090.
+Using smaller blocks helps make the distribution more even,
+but reduces overall efficiency. Further splitting along the K
+dimension produces higher overhead.
+Our observation is that we can split the GEMM into two
+parts. The first is a 512 × 1152 × 1024 matmul, which can
+be evenly distributed to the SMs using 64 × 64 tile. The
+second is 512 × 1152 × 128, which can be partitioned to the
+128 SMs using 32 × 32 block and split-2 partition in the K
+dimension. The two parts can be written in a single kernel
+as they do not depend on each other. The performance gain
+from this optimization is less than 0.1 ms, but we think it is
+an interesting case for further study.
+4
+
+
+===== PDF PAGE 5 =====
+Times
+Shape
+Roofline
+cuBLAS
+Triton
+Strategy
+Oprs
+Actual
+1
+512×588×1152
+0.004
+0.036
+0.044
+triton 64,64,32
+img2col, bias
+0.046
+27
+512×1152×3456
+0.602
+0.984
+0.870
+triton 64,64,32
+ln, bias
+0.926
+27
+attn 16×5122×72
+0.178
+/
+/
+torch
+softmax
+0.430
+27
+512×1152×1152
+0.201
+0.474
+0.396
+partial split-4
+bias, res
+0.409
+27
+512×1152×4304
+0.750
+1.221
+1.074
+triton 64,64,64
+ln, gelu
+1.160
+27
+512×4304×1152
+0.750
+1.190
+1.143
+triton 64,64,64,4
+bias, res
+1.158
+Vision Encoder
+2.485
+4.334
+3.957
+4.059
+1
+512×1152×2048
+0.013
+0.041
+0.041
+triton 64,64,64
+ln, bias
+0.042
+18
+512×2048×2560
+0.529
+0.823
+0.761
+triton 64,64,64
+rms, rope
+0.862
+17
+attn 8×5122×256
+0.200
+/
+/
+torch
+softmax
+0.406
+17
+512×2048×2048
+0.399
+0.495
+0.511
+triton 128,64,64
+res
+0.524
+17
+512×2048×32768
+6.391
+7.359
+7.317
+fused gate
+ln, gate
+7.274
+17
+512×16384×2048
+3.195
+3.751
+3.696
+triton 128,64,64
+res
+3.740
+LLM
+10.727
+12.875
+12.732
+12.503
+1
+1×32×1024
+0.000
+0.027
+0.026
+triton 16, 16, 32
+bias
+0.026
+10
+63×32×1024
+0.001
+0.057
+0.036
+triton 32, 32, 32
+bias, silu
+0.038
+10
+63×1024×1024
+0.021
+0.072
+0.060
+triton 32, 32, 64
+bias
+0.063
+180
+64×1024×2560
+0.934
+1.718
+1.479
+triton 64, 32, 64
+rms, rope
+1.738
+180
+512×256×576
+0.149
+0.723
+0.602
+triton 32, 32, 64
+softmax
+1.071
+180
+512×576×256
+0.149
+0.883
+0.554
+triton 32, 32, 64
+0.590
+180
+64×2048×1024
+0.747
+1.164
+1.203
+triton 32, 32, 128
+res
+1.237
+180
+64×1024×8192
+2.990
+3.703
+3.559
+fused gate
+rms, gate
+3.847
+180
+64×4096×1024
+1.495
+2.367
+2.226
+triton 16, 32, 256
+res
+2.290
+10
+63×1024×32
+0.001
+0.055
+0.048
+triton 16, 16, 256
+res
+0.061
+Action Expert
+6.486
+10.808
+9.831
+11.001
+In total
+19.698
+28.017
+26.520
+27.299
+Table 2. Detailed configuration of the kernels. This table assumes two views and no prompt. We list the matmul dimensions and the scalar
+operations associated with each matmul. We also measured the cuBLAS (accessed by torch.matmul) time of the corresponding matmul, the
+tile-based triton implementation time, and the actual running time after using the optimal implementation strategy and fusing the scalar
+operations. The “torch” strategy means using plain torch implementation is good enough. The “triton n,m,k(,split)” stands for the tile size of
+the matmul and the potential split-k dimension. There are also other special strategies that are described in Sec 4.
+4.4. Fusing the Scalar Operations
+After optimizing the GEMMs, it is time to deal with the
+scalar operations. The bias, residual shortcut and activation
+operations can be trivially combined into the GEMM. For
+the RMS norm, we first compute the token-level stats into a
+separate buffer. Then in the next GEMM, we divide the mul-
+tiplied result by the corresponding factor after all accumu-
+lations. These operation reduces the total memory footprint.
+The gain in this step is hard to estimate, but we attribute the
+remaining gain in Fig. 2, which measures roughly 4 ms.
+5. Establishing Lower Bound
+In this section, we show how far we are from an “ideal”
+implementation. Our arguments are based on two parts: the
+unavoidable time for the matrices, and the non-negligible
+time of synchronization.
+5.1. Roofline of the GEMMs
+The basic approach is the “roofline” model, which lower
+bounds the time of a computation by the maximum of doing
+all memory operations and all compute operations. In the
+context of model inference, this translates to calculation of
+the HBM bandwidth and tensor core cycles.
+For one BF16 GEMM operation of dimension N×K×M,
+the lower-bound is as follows:
+troofline = max(
+2KM
+Tbandwidth
+, NKM
+Tcompute
+).
+In the above equation, we consider memory operation only
+for the second matrix. It is because in a network the first
+matrix and the resultant matrix are usually the activation fea-
+tures, which can be allocated on the L2 cache. The network
+parameters on the other hand, are too large to be fully cached
+so we should account for it.
+For RTX 4090, the claimed memory bandwidth is 1.01
+TB/s. The claimed BF16 MAC/s (with FP32 accumulation)
+5
+
+
+===== PDF PAGE 6 =====
+is 82.6 T, but we observe that the using card has a boosted
+frequency of 2.79G Hz and hence 91.4 TMAC/s in total.
+These parameters are used in our computation in Tab. 2
+(for 2 input views). Summing the roofline values gives the
+following results:
+1 view
+2 views
+3 views
+12.8 ms
+19.7 ms
+26.7 ms
+We need to note that it is tricky to sum two consecutive
+operations when using the roofline model. Theoretically, for
+two sequential matmuls (e.g. in FFN), there is indeed chance
+to start part of the computation of the second matmul before
+the first finishes. Then we need to take the two matmuls as
+a whole to apply the roofline model, which mathematically
+may be lower than the sum of the roofline values of the indi-
+vidual operators. However, we see a clear trend that most op-
+erations in vision encoder and LLM are computation-limited,
+and most operations in the AE are bandwidth-limited. There-
+fore, overlapping work across consecutive operators does
+not affect the roofline argument for most cases. Thus, it is
+proper to use the sum-of-parts approach.
+5.2. Synchronization Overhead
+We notice that there are a large number of kernels launched
+in the CUDA stream. For data consistency, the SMs need to
+wait for others to complete one kernel before launching the
+next, which produces synchronization overhead.
+There are totally 1378 matmuls show in Fig. 4 and an
+experiment is performed to estimate the synchronization
+overhead. We run a simple kernel for 1378 times and we
+write one kernel that runs the computation inside a for loop
+for the same amount of time without any synchronization, as
+comparison baseline. The additional time after considering
+synchronization should be an estimate of the overhead in
+model inference. We tested different synchronization meth-
+ods. The first is consecutive kernel launches in the naive
+pytorch code. It also contains CPU overhead, so the value
+is large. We used the CUDA graph to chain all kernels and
+get a result of 1.72 ms, which is close to our experience. The
+third approach is a “software barrier” approach that we will
+explain below.
+The traditional view of the CUDA programming model
+says we cannot explicitly synchronize across all blocks, as
+they may not live together at all. However, in practice if we
+launch a number of blocks that equals the number of SMs,
+we can make sure that all blocks run together and use global
+memory to create a barrier. An example code (in Triton) is
+as follows:
+lock_goal += psize
+tl.atomic_add(lock_ptr, 1)
+while tl.atomic_or(lock_ptr, 0)\
+< lock_goal:
+pass
+Setting
+Time
+Overhead
+Pytorch
+13.81 ms
++12.92 ms
+Cuda graph
+2.61 ms
++1.72 ms
+Software barrier
+1.75 ms
++0.86 ms
+Fused no sync
+0.89 ms
++0 ms
+Table 3. Measuring overhead time between kernels. We run a sim-
+ple A+B computation on 256×1024 elements using 256 blocks for
+1378 times. We use a fused Triton kernel without any synchroniza-
+tion as the baseline time. Then we implement the computation with
+different methods, and measure tsync as the extra time compared to
+the baseline.
+Then to synchronize between the two kernels, we can
+write the two kernels as one and insert the barriew in between.
+We find the approach above to be faster than the CUDA
+graph approach. The overhead becomes 0.86 ms. However,
+using the software barrier has a few consequences. First, the
+grid size of the fused kernels need to be matched. Second,
+the number of required registers and shared memory may
+increase. Third, the code size of the kernel is increased,
+incurring overheads in other parts of the system. In practice,
+we tried to fuse operators using the software barrier but
+find negative performance gain. Hence we only use it as
+the indicator of synchronization cost in the “lower bound”
+argument. After counting for the additional 0.86 ms, our
+updated lower bounds become:
+1 view
+2 views
+3 views
+13.7 ms
+20.6 ms
+27.6 ms
+Compared to our performance in Fig. 2, we see the re-
+maining room of improvement is at most 30%. It means that
+we have been close to an optimal implementation.
+6. Full Streaming Inference
+In this section, we will go further to explore the possibility
+of other control frequency loops beyond 30 FPS.
+6.1. Overlapped Streaming Inference
+Our core observation is that overlapping kernels increases
+throughput. Specifically, we consider the AE kernel and
+VLM kernel. The former is IO bounded, and the latter com-
+pute bounded. If we run the kernels together, both IO and
+compute resource would be better utilized. This means from
+a computational perspective, finding a way to run them con-
+currently, or, streaming them, would be beneficial. We do a
+proof-of-concept measurement in the following table:
+Condition
+Time
+Sequential VLM + 10 AE
+27.3 ms
+Concurrent VLM + 10 AE
+26.3 ms
+Concurrent VLM + 16 AE
+32.7 ms
+6
+
+
+===== PDF PAGE 7 =====
+LLM
+AE
+Vision Encoder
+#views x 224 x 224 x 3
+AE
+AE
+AE
+AE
+AE
+...
+AE
+AE
+AE
+AE
+AE
+AE
+AE
+KV Cache
+AE
+high freq input
+64 tokens
+fused trajactory
+immediate
+response
+image input
+image dependent
+response
+< 33ms
+< 2ms
+text token chain
+30 token/s
+KV cache
+output text token
+text
+input
+text
+response
+IO-bound
+Compute-bound
+#views x 256 x 1152
+Figure 5. The Full Streaming Inference framework. AE denotes the action expert.
+In this measurement, we assume two input views, and the
+baseline is running the 10 action-expert steps after VLM. If
+we create two CUDA streams and push the AE kernels in
+parallel to the VLM using older KV cache, the total running
+time decreases (the second line). We can increase the number
+of AE kernels up to 16 runs until the total running time
+touches the 1/30s bound (the third line).
+This reveals a fact: so long as we can run the kernels
+concurrently, we can afford 30 VLMs and 480 AEs in one
+second. Moreover, the AEs are running right next to each
+other, spanning evenly on the timeline. This opens up a
+possibility of creating an additional control loop at 480 Hz.
+However, realizing this idea requires far more than writing
+kernels. We need to totally restructure the role of VLM
+and AE in a VLA. We term this line-of-thought the Full
+Streaming Inference paradigm, as illustrated in Fig. 5. In the
+next few subsections we will go through the details.
+6.2. Re-thinking Action Expert: Up to 480 Hz
+It should be noted that the frequency of the output trajectory
+and frequency of control are two totally different concepts.
+The first one means the density of the nodes in the output
+trajectory, and can be trivially increased by interpolation.
+The latter demands a bounded time from stimuli to reaction,
+which requires high-frequency processing along all nodes in
+the processing pipeline.
+To achieve 480 Hz control frequency, we first need to find
+an observation signal that can be sampled at that frequency.
+Luckily, nowadays force sensors, being 3D or 6D, are all
+capable of generating samples at over 2K Hz, and the latency
+inside the sensor is extremely low (down to us level). So
+this kind of signal is our best candidate for injection into the
+network. For a system without force sensors, we can consider
+motor current (which is typically controlled at beyond 1K
+Hz), or resistance-based tactile signals.
+As seen in Fig. 5, the computational paradigm tells us that
+we need to inject the high-frequency input signals into the
+AE. This means, there will be a signal that is “seen” by the
+AE, but is not observed (or at least not observed immediately)
+by the VLM. We would expect the AE be able to immediately
+generate an action (e.g. emergency stop) when there is a clear
+sign in the input signal. This will introduce a shift in the role
+of AE. The “traditional” usage of the AE is to implement
+the flow matching or diffusion integration. The output is not
+ready for use until all the denoising steps are completed. The
+AE generates a full list of actions only after the 10 denoising
+steps. However, it is not hard to see that we can rewrite the
+flow matching algorithm so that the generation is “gradual” –
+each step generates a part of the action list, as if we are doing
+auto-regressive decoding. The Real-time chunking (RTC) [4]
+algorithm has already been using similar techniques.
+After doing this change to the AE, the remaining parts
+would be straightforward. We can implement the injection
+of new input signals as addition of a new input token to
+the transformer-based AE. Whenever a new sample comes
+from the sensor, we can do a memcpy operation in a separate
+stream to update the corresponding value in the GPU global
+memory. The execution of the VLA can be totally transpar-
+ent of this update. On the output side, we can view the AE as
+continuously manipulating consecutive timestamped nodes
+in a dense 480 Hz trajectory. The nodes will be “commit-
+ted” when they are retrieved out of the GPU, in a potentially
+7
+
+
+===== PDF PAGE 8 =====
+asynchronous fashion. The AE will only change future un-
+committed action values according to the flow rules.
+After the discussions above, we can go back to Fig. 5.
+We have discussed three main objects in the picture. There
+is a trajectory buffer of 480 nodes per second that can
+be updated and retrieved. A stream of action experts run
+at 480 Hz, receiving input from (1) the former AE run (2)
+the high frequency sensors (3) the KV cache from the most
+recent VLM run, and processes up to 64 tokens. This tokens
+are fused back to the trajectory buffer according to some
+update rule, which means the “window” of a AE can cover 4
+frames if the tokens are one-to-one with the nodes. We do
+not discuss the detail of the fusion in this report. The stream
+of VLM run at 30 Hz, converting latest image frames into
+KV cache for the AE to use.
+There are two feedback loops in the picture. The quick
+loop is the injection of the high frequency signal, processing
+of one AE, and generation of the reaction trajectory. This can
+be as quick as 2 ms in the most favorable case. The “slow”
+loop is the image-driven loop. After a frame is captured, it
+must be processed by the VLM. When the result is used
+by at least one AE, we will see its influence to the robot
+action. Thus the feedback time can be as low as 1/30 s in
+the most optimistic case. The two loops are run in parallel.
+Their overlapped execution improves utilization of the hard-
+ware. And as they all run continuously (and potentially fully
+asynchronously), we will call this running method a Fully
+Streaming one. The best way to implement this may be the
+Persistent Magakernel approach, and due to the scope of this
+report we will not go into further detail.
+6.3. Fusing VLMs: Going below 1Hz
+Modern VLAs not only process visual data, they also receive
+and generate text, either in the form of multi-modal under-
+standing, task planning and CoT reasoning. We make one
+further observation to show how this can be incorporated into
+our paradigm. We have already been “encoding” the visual
+tokens at 30 Hz. This means 30 passes over the transformer
+weights. The text inference in LLM, the bottleneck is the
+loading of model checkpoint during autoregressive inference.
+So we can piggyback the text inference with frame encoding.
+After loading one matrix weight, it is first used to compute
+the matmul in the VLM part of VLA, and then compute the
+inference of the text data. This can be implemented as easy
+as a special attention matrix. Since the number of visual
+tokens is large, the additional MACs should not alter the
+computation time much.
+The network result of the above modification is that we
+have one additional auto-regressive text stream of 30 token/s,
+as shown in the bottom row in Fig. 5. We can use this quota
+for interaction with the user, or letting the model do reason-
+ing. 30 tokens/s is a fair amount, as humans can only speak
+at about 3.3 tokens/s.
+6.4. Summary
+Summing up the discussions above, there is a chance to
+create three feedback loops in a real-time VLA system:
+• The force loop at 480 Hz. High-frequency input and out-
+put are handled by AE inference.
+• The visual loop at 30 Hz. Image-based reaction handled
+by the VLM.
+• The textual loop below 1 Hz. Text-based interaction and
+reasoning at a lower frequency, bringing more intelligence.
+In this report, we only give a sketch of the design of this
+framework. All implementation details are omitted, and this
+will be the content of subsequent works.
+7. Real World Validation
+We design a simple real-world experiment to verify the ef-
+fectiveness of our implementation.
+7.1. Setup and Data Collection
+The hardware setup is shown in Fig. 1. Two custom grabbers,
+which are aligned vertically, are made to hold a marker pen.
+After the first grabber releases the pen, the second grabber
+will catch the pen if it closes at the right time. Closing too
+soon or too late will leave the pen outside. We set the grabber
+to close or open within 60 ms, which roughly corresponds to
+two camera frames.
+A 30 FPS 720P USB camera is installed to observe the ap-
+paratus. The camera sees the second grabber and the pen, but
+it will not see the first grabber. So it has no direct observation
+of the time the first grabber releases the pen. We measured
+the delay of the camera is about two frames. We surmise
+that one frame is delayed in ISP processing, and the second
+in USB transmission. Certainly we have access to cameras
+of higher framerates or lower latency, but for the sake of
+demonstration we will stick to this choice of the camera. It
+should be noted that the RealSense cameras commonly used
+in robotic research are measured to have a delay of over 100
+ms, so we decide not to use them in this experiment.
+The pen travels about 30 cm before it is caught. We let
+the first grabber hold different positions of the pen to create
+a small variation in the falling distance. When we record
+demonstration data, the second grabber always closes 200
+ms after the first grabber releases. We observe that this strat-
+egy success 100% of the times in our demonstration data
+recording runs. The pose of the camera is slightly adjusted
+during different runs to create variation.
+As the primary recorded data is the expected time to close
+the grabber for each frame, we post-process them to 1D
+trajectories describing the target grabber state after the time
+of the frame. A value of 0 means the grabber should take
+no action at that time, and a value of 1 means the grabber
+should close. We totally collected 600 episodes for training.
+The camera frames are zero-padded to rectangular shapes
+8
+
+
+===== PDF PAGE 9 =====
+to fit network input. Because we allow two input views in
+our system, we feed the network with both the current frame
+and the previous camera frame. This also gives the network
+a hint of the current speed of the pen.
+7.2. Training and Inference
+We use the official openpi repository1 to train our model.
+The prompt is set to empty. Each training episode includes
+a few seconds before the pen is released and a few seconds
+after the pen is caught. Due to adequate number of episodes,
+we only train the network for a few epochs.
+Our inference program consists of different threads to
+handle input and output. A camera thread waits for the frame
+to come, and put the frame data (and the time stamp of the
+arrival of the frame) into a ring buffer. The inference thread
+always take the latest frame data and runs the network. The
+output is a trajectory of timestamped grabber states. We
+also use a circular buffer for storing the output states at
+different time slots. The inference thread always overwrites
+the old values in the output buffer. The last thread loops
+forever to send the corresponding item in the output buffer
+to the grabber. We carefully implement the code to eliminate
+any unnecessary delay in the observation-to-action path. We
+found the GPU card needs warm-up to reach full speed
+(power consumption and clock rate). So in our experiment
+we always start the release after the inference time stabilizes.
+7.3. Result
+We expect the network to learn from the image the remaining
+amount of time the pen reaches the grabber. For modern
+VLAs, this task is so simple that it learns quite well. We
+perform 10 consecutive experiments to test the system, and
+all catches are successful (100% success rate).
+From a learning perspective, this result is trivial. We
+would expect the same result had we used LeNet [11], or
+even SVMs [10]. However, from a system point of view, a
+single successful catch verifies the low latency of our VLA
+implementation. Due to the capacity of the model, we would
+expect the system capable of handling more challenging
+tasks. It is worth noting that we also tried to let humans grab
+a pen falling from other’s hand. We observe that 30 cm is a
+common lower bound on the travel distance of the pen for a
+human to react.
+In conclusion, we have demonstrated a system that reacts
+as quickly as human, and at the same time contains billions
+of parameters in the network. We believe this result should
+open up the possibility of studying the VLAs on various
+time-critical tasks.
+1https://github.com/Physical-Intelligence/openpi
+8. Related Work
+Manually-designed Kernels: Low-level GPU acceleration
+has traditionally relied on gpu experts to manually designed
+kernels provided by vendor-optimized libraries. Frame-
+works such as XLA [14], TensorRT [8], and NVIDIA CUT-
+LASS [13] improve performance through operator schedul-
+ing, kernel autotuning, and highly optimized GEMM primi-
+tives. Some tensor complilers,like Triton [20], decompose
+tensor into tiles to map directly to the hardware. Those frame-
+works leave scheduling and operator fusion to the program-
+mer so consequently leave significant performance penalties
+from kernel-launch overhead and repeated global-memory
+movements. For transformer-based models, attention com-
+putation is widely accelerated by fusing and sheduled partic-
+ularly. FlashAttention [6] uses tiling to reduce the number
+of memory I/O between HBM and SRAM and fuses soft-
+max with matmul through a repair computation. FlashDe-
+coding [7] proposes a long-context inference strategy that
+partitions attention into two reduction kernels, reducing KV
+memory movement and improving auto-regressive decoding
+efficiency. For AE acceleration, those methods overlook the
+other parts like FFN. These approaches still require multiple
+kernel launches and frequent DRAM accesses across the rest
+of the model.
+Scheduling-based approaches: Schedule-based kernel com-
+pilers such as TVM [5] decouple the algorithm from its
+execution schedule, enabling loop tiling, fusion, and lay-
+out transformations to be applied independently for GPU
+optimization. These systems leverage user-defined sched-
+ules or automated search to improve performance across
+diverse operators. However, they still require explicit algo-
+rithm specifications for each kernel, and their effectiveness is
+fundamentally constrained by the quality of these provided
+algorithms and schedules.
+Superoptimization Approaches: Recent work has explored
+applying superoptimization to tensor programs, enabling
+transformations beyond traditional schedule tuning. Among
+them, Mirage [21] and Neptune [24] perform hierarchical op-
+timization across thread, tile, and operator levels, combining
+algebraic and schedule transformations to search for high-
+performance kernels. While this multi-level joint optimiza-
+tion allows them to outperform existing kernel-level super-
+optimizers, mirage relies on statistical equivalence checking
+for correctness and they often requires long search times or
+low acceleration ratio, limiting their practicality for real-time
+VLA inference.
+9. Future Directions
+Recently, RTX5090 has been released, showing more com-
+putation power than ever. Also, there are other edge-oriented
+accelerators joining the race. This raises the question that if
+we have more compute at hand, what other outcomes should
+9
+
+
+===== PDF PAGE 10 =====
+we expect from the system? Here we list some possibilities
+and briefly describe the key issues towards realizing them.
+9.1. Visual-based Latency: Going to 60-120 FPS
+The first direction is to increase the camera FPS and number
+of views. This corresponds to faster encoding of the network.
+As the encoding stage is already compute-bound, all we can
+hope is a sheer increase in the MACs. One computation
+alternative is to use lower precision. All results in this report
+use BF16. If 8-bit multiplications work, the compute power
+will be unleashed by a significant amount. Quantizing VLAs
+to low bit precision will be a good research topic.
+Another direction is adaptive selection of views. A typical
+bimanual robot has at least three cameras. In theory, we can
+dynamically fuse their information into fewer number of
+tokens if we take into account the current “active” view. This
+requires careful engineering of the training and inference
+pipeline. However, if it is done right, we would expect great
+boost in FPS. Humans are reported to be able to distinguish
+between 30 FPS and 60 FPS video playbacks. This suggests
+that 60 FPS may be the next stage in our pursuit. Going to
+120 FPS will ensure that our system is “beyond human”,
+as this format is usually used for Slow Motion in video
+recordings.
+9.2. Larger Models: Going to 7B and Beyond
+Another possibility is to scale the model size. Again, scaling
+VLM means increase in total MACs, and scaling AEs de-
+mands increased bandwidth. RTX 5090 features much more
+bandwidth (1.79TB/s) improvement than BF16 MACs com-
+pared to its predecessor. So putting more parameters in the
+AE should not be too much a problem, though it is unclear
+how scaling AEs benefit model learning.
+We think 7B parameters should be a good next mile-stone.
+Its increase against the current 3B π0 is not too far that we
+can still think of techniques to make it run, yet the model
+performance of the 2x increase in parameters have been well
+studied in LLM literature.
+9.3. More Fine-grained Feed-back Loop
+We note that in our current construction, there is still a loop
+running at higher frequency than the AE. It is the layers in
+the AEs. There are multiple of thousands of layers running
+in one second. If we have a way to let each layer be aware
+of the most recent signal, and finding a way for quicker
+intermediate output, there may be a chance of even higher
+control frequencies. However, we currently have not seen a
+way to do this. Also, collecting demonstration data of kilos
+of samples in one second is a challenge on its own right. We
+leave exploration of higher frequencies in the framework of
+VLA to future researchers.
+References
+[1] Lucas Beyer, Andreas Steiner, Andr´e Susano Pinto, Alexan-
+der Kolesnikov, Xiao Wang, Daniel Salz, Maxim Neumann,
+Ibrahim Alabdulmohsin, Michael Tschannen, Emanuele
+Bugliarello, et al. Paligemma: A versatile 3b vlm for transfer.
+arXiv preprint arXiv:2407.07726, 2024. 2
+[2] Kevin Black, Noah Brown, Danny Driess, Adnan Esmail,
+Michael Equi, Chelsea Finn, Niccolo Fusai, Lachy Groom,
+Karol Hausman, Brian Ichter, et al. pi-0: A vision-language-
+action flow model for general robot control. arXiv preprint
+arXiv:2410.24164, 2024. 1, 2
+[3] Kevin Black, Noah Brown, et al. pi-0.5: a vision-language-
+action model with open-world generalization. arXiv preprint
+arXiv:2504.16054, 2025. 1, 2
+[4] Kevin Black, Manuel Y Galliker, and Sergey Levine. Real-
+time execution of action chunking flow policies.
+arXiv
+preprint arXiv:2506.07339, 2025. 7
+[5] Tianqi Chen, Thierry Moreau, Ziheng Jiang, Haichen Shen,
+Eddie Q Yan, Leyuan Wang, Yuwei Hu, Luis Ceze, Car-
+los Guestrin, and Arvind Krishnamurthy.
+Tvm: end-to-
+end optimization stack for deep learning. arXiv preprint
+arXiv:1802.04799, 11(2018):20, 2018. 9
+[6] Tri Dao, Dan Fu, Stefano Ermon, Atri Rudra, and Christopher
+R´e. Flashattention: Fast and memory-efficient exact attention
+with io-awareness. Advances in neural information processing
+systems, 35:16344–16359, 2022. 9
+[7] Tri Dao, Daniel Haziza, Francisco Massa, and Grigory
+Sizov.
+Flash-decoding for long-context inference.
+URL:
+https://pytorch. org/blog/flash-decoding/,(Accessed: Feb. 3,
+2024), 2023. 9
+[8] NVIDIA Developer. Nvidia tensorrt programmable inference
+accelerator. 9
+[9] Stefan Elfwing, Eiji Uchibe, and Kenji Doya.
+Sigmoid-
+weighted linear units for neural network function approx-
+imation in reinforcement learning. Neural networks, 107:
+3–11, 2018. 3
+[10] Marti A. Hearst, Susan T Dumais, Edgar Osuna, John Platt,
+and Bernhard Scholkopf. Support vector machines. IEEE
+Intelligent Systems and their applications, 13(4):18–28, 1998.
+9
+[11] Yann LeCun, L´eon Bottou, Yoshua Bengio, and Patrick
+Haffner. Gradient-based learning applied to document recog-
+nition. Proceedings of the IEEE, 86(11):2278–2324, 2002.
+9
+[12] Yaron Lipman, Ricky TQ Chen, Heli Ben-Hamu, Maximilian
+Nickel, and Matt Le. Flow matching for generative modeling.
+arXiv preprint arXiv:2210.02747, 2022. 2
+[13] NVIDIA. Cutlass: Cuda templates for linear algebra subrou-
+tines., 2023. 9
+[14] Amit Sabne. Xla: Compiling machine learning for peak per-
+formance, 2020. 9
+[15] Noam Shazeer, Azalia Mirhoseini, Krzysztof Maziarz, Andy
+Davis, Quoc Le, Geoffrey Hinton, and Jeff Dean. Outra-
+geously large neural networks: The sparsely-gated mixture-
+of-experts layer. arXiv preprint arXiv:1701.06538, 2017. 2
+[16] Hao Shi, Bin Xie, Yingfei Liu, Lin Sun, Fengrong Liu, Tiancai
+Wang, Erjin Zhou, Haoqiang Fan, Xiangyu Zhang, and Gao
+10
+
+
+===== PDF PAGE 11 =====
+Huang. Memoryvla: Perceptual-cognitive memory in vision-
+language-action models for robotic manipulation.
+arXiv
+preprint arXiv:2508.19236, 2025. 1
+[17] Jianlin Su, Murtadha Ahmed, Yu Lu, Shengfeng Pan, Wen
+Bo, and Yunfeng Liu. Roformer: Enhanced transformer with
+rotary position embedding. Neurocomputing, 568:127063,
+2024. 3
+[18] Lin Sun, Bin Xie, Yingfei Liu, Hao Shi, Tiancai Wang, and
+Jiale Cao. Geovla: Empowering 3d representations in vision-
+language-action models. arXiv preprint arXiv:2508.09071,
+2025. 1
+[19] Gemma Team, Thomas Mesnard, Cassidy Hardin, Robert
+Dadashi, Surya Bhupatiraju, Shreya Pathak, Laurent Sifre,
+Morgane Rivi`ere, Mihir Sanjay Kale, Juliette Love, et al.
+Gemma: Open models based on gemini research and technol-
+ogy. arXiv preprint arXiv:2403.08295, 2024. 2
+[20] Philippe Tillet, Hsiang-Tsung Kung, and David Cox. Triton:
+an intermediate language and compiler for tiled neural net-
+work computations. In Proceedings of the 3rd ACM SIGPLAN
+International Workshop on Machine Learning and Program-
+ming Languages, pages 10–19, 2019. 9
+[21] Mengdi Wu, Xinhao Cheng, Shengyu Liu, Chunan Shi, Jianan
+Ji, Man Kit Ao, Praveen Velliengiri, Xupeng Miao, Oded
+Padon, and Zhihao Jia. Mirage: A {Multi-Level} superopti-
+mizer for tensor programs. In 19th USENIX Symposium on
+Operating Systems Design and Implementation (OSDI 25),
+pages 21–38, 2025. 9
+[22] Xiaohua Zhai, Basil Mustafa, Alexander Kolesnikov, and
+Lucas Beyer. Sigmoid loss for language image pre-training.
+In Proceedings of the IEEE/CVF international conference on
+computer vision, pages 11975–11986, 2023. 2
+[23] Biao Zhang and Rico Sennrich. Root mean square layer
+normalization. Advances in neural information processing
+systems, 32, 2019. 3
+[24] Yifan Zhao, Egan Johnson, Prasanth Chatarasi, Vikram Adve,
+and Sasa Misailovic. Neptune: Advanced ml operator fu-
+sion for locality and parallelism on gpus. arXiv preprint
+arXiv:2510.08726, 2025. 9
+11
