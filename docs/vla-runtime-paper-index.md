@@ -1,6 +1,6 @@
 # 单机器人 VLA 运行时文献目录
 
-更新于 2026-12-04。范围包括观测到控制指令的端到端测量、动作块异步接管、模型执行与软硬件协同。PDF 链接指向所列版本。
+更新于 2026-12-14。范围包括观测到控制指令的端到端测量、动作块异步接管、模型执行与软硬件协同。PDF 链接指向所列版本。
 
 | 编号 | 论文 | 版本或来源 | 主题 | PDF |
 | --- | --- | --- | --- | --- |
@@ -25,6 +25,12 @@
 | 19 | [Acting While Understanding: Asynchronous Semantic-Action Decoupling for Real-Time Vision-Language-Action Models](https://arxiv.org/abs/2606.15285v1) | arXiv 2606.15285v1 | 双速率推理、语义复用、延迟微调 | [PDF](https://arxiv.org/pdf/2606.15285v1) |
 | 20 | [Beyond LLM Serving: Characterizing Vision-Language-Action Workloads for Embodied AI System Design](https://arxiv.org/abs/2610.05062v2) | arXiv 2610.05062v2 · ASPLOS 2027 接收稿 | batch-1 阶段测量、DVFS、闭环仿真 | [PDF](https://arxiv.org/pdf/2610.05062v2) |
 | 21 | [Embodied.cpp: A Portable Inference Runtime of Embodied AI Models on Heterogeneous Robots](https://arxiv.org/abs/2607.02501v2) | arXiv 2607.02501v2 | 可移植部署、模型与设备适配 | [PDF](https://arxiv.org/pdf/2607.02501v2) |
+| 22 | [Analysis of Multi-Client Inference Techniques for Vision-Language-Action Models](https://arxiv.org/abs/2611.26944v1) | arXiv 2611.26944v1 | 阶段共跑、batch、GPU 争用 | [PDF](https://arxiv.org/pdf/2611.26944v1) |
+| 23 | [Scaling VLA Serving Under Robotic Execution Constraints](https://arxiv.org/abs/2611.14969v1) | arXiv 2611.14969v1 | 响应预算、阶段准入、闭环服务 | [PDF](https://arxiv.org/pdf/2611.14969v1) |
+| 24 | [Resource-Aware VLA–MPC Co-Location for Efficient Embodied AI](https://arxiv.org/abs/2611.30177v1) | arXiv 2611.30177v1，ISCA 2027 投稿版本 | VLA 与低层控制共置、资源约束选择 | [PDF](https://arxiv.org/pdf/2611.30177v1) |
+| 25 | [WAM-Cache: Staleness-Bounded KV Reuse for Efficient World Action Models](https://arxiv.org/abs/2610.11401v1) | arXiv 2610.11401v1 | 跨块 KV 复用、动作相关刷新、年龄约束 | [PDF](https://arxiv.org/pdf/2610.11401v1) |
+| 26 | [RAVEL: Asynchronous Rolling Inference for Flow-Based Vision-Language-Action Models](https://arxiv.org/abs/2609.34170v1) | arXiv 2609.34170v1 | 滚动去噪、异步上下文、快速观测路径 | [PDF](https://arxiv.org/pdf/2609.34170v1) |
+| 27 | [FluxVLA Engine: A One-Stop VLA Engineering Platform for Embodied Intelligence](https://arxiv.org/abs/2609.17210) | arXiv 2609.17210 | 配置化部署、推理后端、机器人接口 | [PDF](https://arxiv.org/pdf/2609.17210) |
 
 ## 硬件方向的全文待查条目
 

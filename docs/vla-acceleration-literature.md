@@ -279,3 +279,31 @@ SmolVLA 官方实现默认 attention_mode 为 cross_attn、num_vlm_layers 为 16
 **有损压缩是独立扩展。** 只在确认重复读取受带宽或容量限制后，考虑固定字节预算、按层组比较删除、量化及保高精度。流匹配动作不能直接沿用导航的离散 action-token NLL：先固定同一观测、噪声和求解步数，在相同去噪状态比较速度场误差，再跑完求解器比较最终动作块偏差，最后看闭环成功率、动作连续性和错过接管时槽的比例。首轮尚未生成的动作 query 不能作为前缀写入时的特征；可以用校准回放离线选格式，或在首轮读后决策并计入延迟。[OpKV 表 16](https://arxiv.org/html/2612.06975v1#A3.T16)的约 18 倍是视觉 KV 存储压缩，不能外推操作模型的整机显存、时延或动作质量。
 
 **相近工作及范围。** [KV-Efficient VLA §3](https://arxiv.org/html/2509.21354#S3.SS1)已经聚合历史序列块并用 LSTM 选择保留；[OxyGen §3.2](https://arxiv.org/html/2603.14371#S3.SS2)与[算法 1](https://arxiv.org/html/2603.14371#A1.SS3)在动作和语言任务之间共享完整 prefill，并跨帧组批语言 decode。与两者比较，本文拟验证的是同一新观测内的首次可读与后续重复读取；读的是原文所列节段，未复现。2026-12-09 以 OpenAlex 的 VLA KV quantization、KV-Efficient VLA 等检索补查上述邻近工作；OpKV 的关键结论核对 arXiv v1 方法、表 1、6、16 和附录 C、D 指定部分，延续前述数据库覆盖限制。
+
+## 2026-12-11 补充｜同一观测的逐组交接与有争用的调度
+
+| 原始来源与本轮核读范围 | 已核对的机制与设置 | 对本项目的比较边界 |
+| --- | --- | --- |
+| [Analysis of Multi-Client Inference Techniques for Vision-Language-Action Models，v1 §II、§IV-B、§V、表 II](https://arxiv.org/html/2611.26944v1) | ViT、VLM 和动作专家的分段测量。用 CUDA streams 和 green contexts 共跑 VLM 与动作专家，报告设备间差异、长 GEMM 对动作 kernel 的发射阻塞，以及 SM 切分后仍在的 DRAM 竞争。 | 多客户端共跑及争用已有直接证据。当前要验证单机器人同一观测下，真实 KV 发布边与布局改变何时使同卡共跑值得执行。 |
+| [Scaling VLA Serving Under Robotic Execution Constraints，v1 §2.3、§3.3、§4.1–4.4、§6.3](https://arxiv.org/html/2611.14969v1) | XInfer 以剩余服务时间、响应预算与预计干扰决定阶段准入。每个请求等 Prefill 提供条件后进入 Action，可同时执行另一请求的前端。多机器人场景已区分响应预算、RTC 接管预算与请求周期。 | 用阶段级干扰预测和截止期准入作最近对照。单请求内部逐组交接、物理布局和实际发令时槽是进一步要检验的变量。 |
+| [Efficient Block-Layer Parallel Inference for Vision-Language-Action on Hybrid Architectures，v1 §IV-C–D](https://arxiv.org/html/2608.14586v1) | 自动驾驶中，前一帧 LLM 后缀在 CPU 执行，下一帧前缀在 GPU 执行；只搬一个分界 hidden state，按设备负载和积压调整分界。 | 动态分层和跨帧流水已有先例。当前工作测同观测内的多组 KV，且同卡执行共享 SM、L2 和 DRAM。原文其余实验未逐项复核。 |
+| [SR-VLA，v1 §III-C、表 II](https://arxiv.org/html/2611.22356v1#S3.SS3) | 以真实观测与预测的差异、夹爪动作或连续复用次数决定接受预测动作，或局部修复 KV 后重新生成动作。 | 预测及修复属于改变条件的路线。该论文的部署外推与补充实验未逐项复核。 |
+| [V-AEFusion §5.3、表 7–9](https://arxiv.org/html/2604.24447#S5.SS3)、[Reflex v2 §3.1、§3.3–3.4、附录 B.2](https://arxiv.org/html/2607.14695v2#S3)、[FlashRT v2 §3.2–3.4、§4 测量协议](https://arxiv.org/html/2610.24349v2)、[TensorRT Edge-LLM 的 π0.5 KV 池](https://github.com/NVIDIA/TensorRT-Edge-LLM/blob/main/docs/source/developer_guide/models/pi05.md#attention-and-the-kv-pool) | 复核旧观测 KV、流式缓存与控制重叠、低层提前启动与缓存写入融合，以及单 KV head 与恒等页表时的直写实现。 | 将强串行整图、直写、后端已有的 kernel 提前启动及原有控制规则纳入对照。论文其余实验、附录和实现分支未全面复核。 |
+
+**检索覆盖。** 2026-12-11。Google Scholar 的外部 Chrome 与内置浏览器访问均超时，未获得站内结果。OpenAlex API 用 vision language action real-time inference streaming robot、vision-language-action inference GPU pipeline KV cache 检索，并抽查 Reflex 的参考文献与施引文献来扩展索引。Crossref 核验 RTC 正式书目和 ActionFlow 的 ACM/IEEE DAC 出版记录。IEEE Xplore 与 ACM DL 站内结果页无法访问，另做了域名限定检索。定向查询包括 same observation、layer-wise KV、stage co-execution、GPU contention、deadline 和 VLA；原始证据来自 arXiv 正文、PMLR 出版记录及 NVIDIA 实现文档。表中为定向核读范围。未复现实验。未覆盖的数据库和实现分支仍限制新颖性结论。
+
+## 2026-12-14 补充｜主线收敛与新增近邻
+
+| 原始来源与本轮核读范围 | 已核对的机制与设置 | 对本项目的影响 |
+| --- | --- | --- |
+| [Beyond LLM Serving，arXiv 2610.05062v2 摘要、§IV–V](https://arxiv.org/html/2610.05062v2) | 对四类 VLA 在边缘 GPU 与 SoC 上做 batch-1 阶段画像、roofline、DVFS 和闭环部署，指出没有跨平台统一的瓶颈或 Pareto 配置。 | 支持把平台状态和控制路径纳入选择器。当前工作还需测同一观测内的 KV 发布与重复消费。 |
+| [Resource-Aware VLA–MPC Co-Location，arXiv 2611.30177v1 摘要、§4–5](https://arxiv.org/html/2611.30177v1) | Dubot 根据依赖、QoS 和硬件资源，在空间分区、块级共置和块内融合之间为 VLA 与 MPC 选择共置方案。 | 外部控制负载的资源准入已有直接近邻。当前主线保留纯 VLA，将 MPC 共置作为压力测试或扩展。 |
+| [WAM-Cache，arXiv 2610.11401v1 摘要、§4](https://arxiv.org/html/2610.11401v1) | 在 WAM 中跨块保留分层 KV，根据动作专家注意力、潜在变化和年龄上限选择刷新集合。单纯视觉变化不能充分预测动作质量。 | 为 KV 失效、年龄约束和动作相关性提供相邻证据。它改变跨块信息新鲜度，与当前同观测布局实验分开。 |
+| [RAVEL，arXiv 2609.34170v1 摘要、§3–4](https://arxiv.org/html/2609.34170v1) | 通过滚动去噪、异步上下文更新和快速观测路径降低首条动作时延，覆盖仿真与真机。 | 需要把滚动动作和异步观测纳入强对照，说明当前方法保持原动作语义时对设备数据流的新增作用。 |
+| [FluxVLA Engine，arXiv 2609.17210](https://arxiv.org/abs/2609.17210) | 提供配置化的训练、仿真、推理后端和机器人接口，强调跨组件的可审计部署契约。 | 可作为接口和可复现性的工程背景，不能替代同卡 KV 交接与争用实验。 |
+
+**本轮定位结论。** “VLA 需要软硬件协同”已经有工作从 workload、跨设备、服务准入和 VLA—MPC 共置等角度提出。当前方向应把主张收窄到同一观测内的 KV 生产—消费接口，并证明布局、发布粒度和执行关系会共同改变动作块的关键路径。跨模型贡献应表述为冻结选择规则和依赖适配器的迁移能力，不能预先假定层号或布局可直接复用。
+
+**隐含假设审计。** 近期工作普遍需要重新核对以下条件。平均推理时延是否跨过控制时槽，旧条件是否在接触动作上仍可用，离线计时是否能预测在线共跑，直写布局是否满足单 KV head 和掩码约束，图捕获是否覆盖动态形状，候选动作是否最终被控制线程采用。当前工作已把这些条件转成文档中的测量字段和负控制。上述论文只核读摘要和指定章节，未复现结果，不能据此形成完整的新颖性结论。
+
+**检索覆盖。** 2026-12-14。使用通用网络检索、arXiv 正文和摘要页、OpenAlex 发现结果，以及本地已有的 PMLR、官方 GitHub 和 NVIDIA 文档记录。Google Scholar、IEEE Xplore 和 ACM Digital Library 的内部检索延续前次访问限制，未将其计为本轮已覆盖。新增定向词包括 VLA-MPC co-location、WAM KV reuse、rolling inference、control QoS、resource-aware scheduling 和 action-conditioned refresh。未复现实验，未通读新增论文的全部附录和代码。
