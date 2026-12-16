@@ -1,0 +1,884 @@
+VLA-HIL: Hardware-Aware Closed-Loop Evaluation of
+VLA Policies on Embedded Platforms
+Chen Wu1, Amirhossein Nourian1, Yubai Wei1, and Hashem Haghbayan1
+Abstract— Vision-Language-Action (VLA) models provide a
+unified interface for translating visual observations and natural-
+language instructions into robot manipulation. However, de-
+ploying VLA models on resource-constrained embedded plat-
+forms introduces computational and timing constraints that can
+affect closed-loop task performance. Evaluating inference effi-
+ciency alone is therefore insufficient to characterize their behav-
+ior during robotic execution. We propose VLA-HIL, a closed-
+loop Hardware-in-the-Loop (HIL) framework that integrates
+physical embedded computing hardware with physics-based
+robotic simulation. The framework enables joint evaluation
+of inference latency, energy consumption, task success, motion
+smoothness, and collision occurrence under realistic hardware
+constraints. We implement VLA-HIL using NVIDIA Isaac Sim
+and evaluate SmolVLA on grasping and pushing tasks with an
+NVIDIA Jetson Orin NX, including different CPU-GPU fre-
+quency configurations and a high-performance hardware base-
+line. Experimental results demonstrate the importance of jointly
+evaluating computational efficiency, hardware constraints, and
+robotic task outcomes when deploying VLA policies on em-
+bedded platforms. The source code is available at https:
+//anonymous.4open.science/r/VLA_HIL-4886/
+I. INTRODUCTION
+Vision-Language-Action (VLA) models have emerged as
+a promising approach to robotic control, translating visual
+observations, proprioceptive states, and natural-language in-
+structions into robot actions [1]. As these models grow
+in capability and computational complexity, efficient infer-
+ence becomes increasingly important for deployment on
+resource-constrained embedded platforms [2]–[5]. However,
+the performance of a deployed VLA policy depends not
+only on action prediction accuracy but also on the timing
+of its interaction with the physical system. Furthermore,
+inference delays can increase the time between observation
+acquisition and action execution, potentially affecting control
+responsiveness, motion consistency, and task reliability.
+As illustrated in Fig. 1, a gap exists between simulation-
+based evaluation and embedded deployment of VLA models.
+While high-performance computing platforms can support
+low-latency inference, embedded platforms operate under
+limited computational and energy budgets. These hardware
+constraints can increase inference latency and affect the
+timing of action execution, potentially degrading closed-loop
+task performance and motion consistency. Consequently,
+inference efficiency alone is insufficient to characterize the
+behavior of VLA policies during robotic execution.
+1Chen Wu, Amirhossein Nourian, Yubai Wei, and Hashem Haghbayan
+are
+with
+Autonomous
+System
+Laboratory
+(ASL),
+University
+of
+Turku,
+20500,
+Turku,
+Finland.
+chenwu@utu.fi,
+amirhossein.nourian@utu.fi, yubwei@utu.fi,
+mohhag@utu.fi
+Simulation
+Training
+Embedded
+Execution
+Deployment Gap
+Timing | Energy | Behavior
+Fig. 1.
+The simulation-to-deployment gap: hardware constraints affect
+inference timing, energy consumption, and closed-loop robotic behavior.
+Recent studies have investigated efficient VLA inference
+through model compression, computational redundancy re-
+duction, and more efficient action representations [3], [5]–
+[7]. Although these techniques aim to reduce inference
+overhead, improvements in computational efficiency do not
+necessarily translate into better closed-loop task perfor-
+mance. In particular, hardware-dependent inference latency
+and execution scheduling can influence action timing, task
+completion, and motion smoothness. Therefore, evaluating
+VLA deployment requires a methodology that captures both
+hardware-level computational behavior and its consequences
+for robotic execution.
+To address this gap, we propose VLA-HIL, a closed-
+loop HIL framework for hardware-aware evaluation of VLA
+policies on embedded computing platforms. VLA-HIL in-
+tegrates a physical embedded computing board with an
+NVIDIA Isaac Sim environment, enabling robotic policies
+to interact with simulated robot dynamics through a closed
+perception–action loop. Visual observations and robot states
+are transmitted to the computing board for VLA inference,
+while predicted actions are returned to the simulator for
+execution. The framework jointly evaluates inference la-
+tency, energy consumption, task success, completion time,
+motion smoothness, and collision occurrence under differ-
+ent hardware operating configurations. We demonstrate the
+framework using SmolVLA on an NVIDIA Jetson Orin
+NX for robotic grasping and pushing tasks. In addition to
+characterizing inference-level latency–energy trade-offs, we
+investigate how representative CPU-GPU frequency config-
+urations affect closed-loop task performance. The evalua-
+tion results reveal substantial differences in task reliability
+across hardware configurations, highlighting the importance
+of evaluating computational efficiency together with closed-
+loop robotic behavior.
+The main contributions of this paper are as follows:
+• We present VLA-HIL, a closed-loop HIL framework
+that integrates physical embedded computing hardware
+with simulated robot dynamics and sensor feedback for
+evaluating VLA deployment.
+arXiv:2612.13613v1  [cs.RO]  8 Dec 2026
+
+
+• We establish a hardware-aware evaluation methodology
+that jointly measures inference latency, energy con-
+sumption, task performance, motion smoothness, and
+collision occurrence under different hardware operating
+conditions.
+• We experimentally characterize the inference efficiency
+and closed-loop performance of SmolVLA on the Jetson
+Orin NX under different CPU-GPU frequency con-
+figurations, revealing trade-offs between computational
+power, energy efficiency, and task reliability.
+II. PRELIMINARIES
+A. VLA Deployment
+VLA models generate robot actions from visual obser-
+vations, proprioceptive states, and natural-language instruc-
+tions. During deployment, the model processes these inputs
+on an onboard computing platform and produces an ac-
+tion chunk –a sequence of robot joint-position commands.
+The predicted actions are executed at a predefined control
+frequency, while new observations are acquired to update
+subsequent predictions. On resource-constrained hardware,
+inference delays introduce misalignment between the obser-
+vation used for prediction and the robot state at execution
+time, affecting motion consistency and closed-loop stability.
+B. Evaluation Metrics for VLA Deployment
+1) Closed-loop Performance: Closed-loop performance
+reflects the ability of a deployed VLA policy to execute
+robotic tasks efficiently while maintaining smooth and con-
+sistent motion. Inference delays and discontinuities between
+predicted action chunks may increase task execution time
+and introduce abrupt changes in robot motion. Therefore,
+we consider two metrics:
+Task Completion Time (TCT): The elapsed wall-clock time
+from task initiation to successful completion, reflecting the
+overall execution efficiency.
+TCT = tend −tstart
+(1)
+where tstart and tend denote the task start and completion
+timestamps, respectively. A smaller TCT indicates higher
+task execution efficiency and a shorter operating duration.
+Average Joint Jerk (AJJ): The average root-mean-square
+jerk across the robot arm joints, quantifying motion smooth-
+ness and temporal consistency. The AJJ is calculated as:
+AJJ = 1
+J
+J
+X
+j=1
+v
+u
+u
+t 1
+N
+N
+X
+k=1
+ ...q j[k]
+2
+(2)
+where J is the number of robot arm joints, N denotes the
+number of samples, and ...q j[k] represents the jerk of joint j
+at sample k.
+2) Computational Efficiency:
+Computational efficiency
+characterizes the inference performance and energy con-
+sumption of VLA models on resource-constrained embedded
+platforms. We consider the following metrics:
+Inference Latency (IL): The time required by the onboard
+computing platform to generate an action chunk from a given
+observation, excluding communication overhead.
+IL = 1
+M
+M
+X
+m=1
+(tend
+m
+−tstart
+m
+)
+(3)
+where M denotes the number of inference requests. A
+smaller IL indicates faster onboard inference and potentially
+improved control responsiveness.
+Energy-Delay Product (EDP): Energy-Delay Product (EDP)
+is a composite metric widely used to evaluate the trade-off
+between energy consumption and computational latency in
+computing systems [8]. Let Li be the measured inference
+latency of call i and Ei the energy attributed to that call by
+the benchmark. We compute the reported mean latency L,
+mean energy per inference E, and energy-delay product as
+EDP = 1
+N
+N
+X
+i=1
+EiLi,
+(4)
+where Li is expressed in seconds for the EDP calculation.
+Reported energy and average power are taken from the
+benchmark output; we do not infer them from task execution
+time.
+III. RELATED WORK
+A. VLA Models for Robotic Control
+VLA models integrate visual observations and language
+instructions into robot action generation [9]–[14]. RT-2 [11]
+represents actions as tokens and jointly fine-tunes vision-
+language models on robotic demonstrations and vision-
+language tasks, enabling the transfer of semantic knowl-
+edge to robotic control. π0.5 [15] and π0 [12] combine
+a pretrained vision-language model with a flow-matching
+architecture for continuous action generation across multiple
+robot embodiments. OpenVLA [13] provides an open-source
+generalist policy and demonstrates adaptation to new ma-
+nipulation tasks through parameter-efficient fine-tuning. For
+deployment, their capabilities must also be assessed together
+with the timing and resource constraints of the execution
+platform. VLA-HIL addresses this evaluation problem by
+coupling a deployed policy with simulated robot dynamics
+in a closed feedback loop.
+B. Onboard Deployment of VLA Models
+Onboard
+deployment
+motivates
+reducing
+the
+mem-
+ory footprint and computational cost of VLA inference.
+TinyVLA [16] combines a compact pretrained multimodal
+backbone with a diffusion policy decoder to achieve faster
+inference and improved data efficiency. VLA-Cache [6]
+exploits temporal redundancy by reusing cached represen-
+tations of minimally changed visual tokens while selectively
+recomputing task-relevant information. EfficientVLA [17]
+combines language-module layer pruning, task-aware visual
+token selection, and intermediate-feature caching in the
+diffusion action head. At the action-representation level,
+FAST [7] introduces compression-based tokenization using
+
+
+the discrete cosine transform, enabling compact represen-
+tations of high-frequency action sequences. These methods
+address different sources of computational cost and facilitate
+resource-constrained deployment. However, they may also
+alter closed-loop behavior: reduced latency can improve
+responsiveness, while approximation errors or information
+loss may compromise motion accuracy and safety. VLA-
+HIL jointly characterizes these effects by measuring execu-
+tion timing, task performance, and safety violations on the
+intended deployment hardware.
+C. HIL Evaluation and Safe Deployment
+HIL testing provides a means to assess robotic controllers
+with physical computing or communication components con-
+nected to simulated robot dynamics. Lyu et al. [18] proposed
+a network HIL framework to study how wireless communica-
+tion latency and reliability affect mobile-robot coordination
+and manipulator teleoperation. Liu et al. [19] developed
+an HIL system that couples an onboard ROV controller to
+simulated vehicle dynamics and environments for controller
+verification. More recently, Meyers and Mangelson [20]
+demonstrated ROS 2-based HIL evaluation in HoloOcean,
+exchanging simulated sensor observations and hardware-
+generated control commands and comparing simulations with
+field trials. These studies establish the value of HIL for
+validating embedded controllers and communication effects
+before field deployment.
+For VLA-based robotic control, complementary work ad-
+dresses policy safety and execution timing. SafeVLA [21]
+incorporates safety constraints into policy optimization,
+whereas Jetson-PI [22] investigates asynchronous inference
+and observation–action alignment on embedded hardware.
+Rather than proposing a new policy, safety controller, or HIL
+paradigm, VLA-HIL focuses on evaluating the deployment of
+a fixed VLA policy: it couples physical inference hardware
+with simulated manipulation dynamics and jointly char-
+acterizes CPU/GPU frequency settings, inference latency,
+energy consumption, task reliability, motion smoothness,
+and collision-related outcomes. This evaluation complements
+existing HIL systems and inference-optimization approaches
+without claiming formal safety guarantees.
+IV. CLOSED-LOOP SIMULATION
+A. System Architecture
+Fig. 2 illustrates the architecture of VLA-HIL, which con-
+nects a physics-based simulation host to a physical embedded
+computing board through a closed perception–action loop.
+The framework consists of three main components: the sim-
+ulation host, the computing board, and the communication
+interface.
+Simulation Host: The simulation host employs NVIDIA
+Isaac Sim [23] to simulate robot dynamics, object interac-
+tions, and sensor feedback. It comprises four modules:
+• Environment: Defines tabletop manipulation scenarios,
+including objects, contact surfaces, and randomized
+initial conditions.
+COMPUTING BOARD (DEVICE)
+SIMULATION DOMAIN (PC)
+Isaac Sim
+Environment
+Robot Model
+Sensors
+(RGB, Joint State, F/T)
+Energy Model
+Isaac SDK / ROS 2 Bridge
+VLA Inference
+Runtime Controller
+Observation Ingestion
+Backbone Reasoning
+Action Generation
+Action Decoding & Buffering
+CPU DVFS
+GPU DVFS
+Power Measurement
+Inference Monitor
+Sensor 
+Data
+Actuator
+Commands
+REAL-TIME COMMUNICATION
+Timestamped Observations | Action Chunks
+Fig. 2.
+Architectural overview of VLA-HIL closed-loop simulation.
+• Robot Model: Simulates the robotic manipulator, in-
+cluding its arm joints, gripper, and interactions with
+the environment. Joint-position commands are applied
+through the simulated articulation.
+• Sensor Simulation and Contact Monitoring: Provides
+RGB images and measured joint positions for policy
+inference. Joint velocities, contact events, and collision
+forces are monitored within the simulator for motion
+and safety evaluation; they are not additional inputs to
+the deployed policy in this implementation.
+• Energy Model: Estimates actuation energy from simu-
+lated joint torques and angular velocities using the joint-
+power model described in Section IV-C.
+Computing Board: The onboard platform is an NVIDIA
+Jetson Orin NX, which provides two functional modules:
+• VLA Inference: Converts RGB observations, measured
+joint states, and task instructions into model inputs.
+SmolVLA generates an action chunk, which is postpro-
+cessed into absolute joint-position targets and returned
+to the simulation host.
+• Runtime Configuration and Monitoring: Configures
+CPU and GPU operating frequencies through Dynamic
+Voltage/Frequency Scaling (DVFS) and monitors mod-
+ule input power using the INA3221 VDD IN rail. These
+settings enable controlled inference-latency and energy
+experiments; adaptive frequency optimization is not
+assumed.
+Communication Interface: The current implementation ex-
+changes observations and action chunks between the sim-
+ulator and Jetson Orin NX using an HTTP/JSON request–
+response protocol. Each request includes a 256 × 256 RGB
+image, nine measured joint positions, a natural-language task
+instruction, and observation identifiers. The policy returns
+
+
+an action chunk containing 50 nine-dimensional joint tar-
+gets, corresponding to a nominal 2.5 s prediction horizon
+at the 20 Hz control frequency. The action queue and
+joint-command execution reside on the simulation host. In
+synchronous mode, the simulation waits for each inference
+response before advancing physics; in continuous mode,
+inference is asynchronous and physics can advance while
+previously available commands are executed. Expired action
+slots are discarded, and the current robot position is held
+when no valid action is available. Alternative transports, such
+as ROS 2/DDS or MAVLink, are potential extensions rather
+than protocols evaluated in the present experiments.
+B. Simulation Knobs and Extensions
+VLA-HIL provides configurable simulation and execution
+parameters to systematically evaluate VLA deployment un-
+der different operating conditions. At the simulation level, the
+framework supports task selection, randomized object initial-
+ization, task timeouts, and configurable contact thresholds.
+These parameters enable controlled evaluation of task per-
+formance and collision safety across different manipulation
+scenarios.
+At the execution level, the framework supports syn-
+chronous and continuous inference modes, with configurable
+action chunk execution lengths and prefetch thresholds. Fur-
+thermore, CPU and GPU frequencies on the embedded plat-
+form can be independently adjusted through DVFS [24], en-
+abling the investigation of computational resource constraints
+and their effects on inference latency, energy consumption,
+and closed-loop performance. The modular architecture can
+be further extended to incorporate different robot platforms,
+environmental conditions, and communication characteris-
+tics, including network latency and jitter. Such extensions
+would enable broader evaluation of VLA robustness and
+safety under diverse deployment conditions.
+C. Energy Modeling
+To characterize the energy consumption of the VLA-
+controlled robotic system, we consider both onboard compu-
+tation and robotic actuation. The total energy consumption
+over a task execution interval [t0, tf] is estimated as
+Etotal =
+Z tf
+t0
+
+Pcomp(t) +
+J
+X
+j=1
+Pjoint,j(t)
+
+dt,
+(5)
+where Pcomp denotes the power consumption of the onboard
+computing platform, Pjoint,j represents the estimated electri-
+cal power consumption of joint j, and J is the number of
+robot arm joints.
+1) Computation Power: Computational power is mea-
+sured using the onboard power monitoring interface of the
+embedded platform. For the Jetson Orin NX, we use the
+INA3221 sensor to monitor the VDD IN power rail, which
+measures the total module input power, including the CPU,
+GPU, memory, and other onboard components.
+2) Robotic Actuation Power: Robotic actuation power is
+estimated using joint torques and angular velocities obtained
+from the physics simulation. For each revolute joint, we
+employ a simplified electrical power model:
+Pjoint,j(t) = max(0, τj(t) ˙qj(t))
+ηj
++ αjτ 2
+j (t) + P0,j,
+(6)
+where τj and ˙qj denote the joint torque and angular velocity,
+respectively. The parameter ηj represents the effective me-
+chanical efficiency, αj characterizes torque-dependent elec-
+trical losses, and P0,j denotes the idle power consumption of
+the joint actuator. The model assumes no regenerative energy
+recovery.
+V. EXPERIMENTAL EVALUATION
+A. Experimental Setup
+Fig. 3 illustrates the hardware configuration of the pro-
+posed VLA-HIL framework. An NVIDIA GeForce RTX
+5090 is used for model training and serves as the high-
+performance inference baseline, while an NVIDIA Jetson
+Orin NX is used for edge deployment. The Jetson Orin NX
+features an 8-core Arm Cortex-A78AE CPU and an NVIDIA
+Ampere GPU with 1,024 CUDA cores and 32 Tensor Cores,
+alongside 16 GB of LPDDR5 memory. The module supports
+10, 15, and 25 W power modes. An independent workstation
+equipped with an Intel Core Ultra 7 CPU and an NVIDIA
+RTX PRO 4000 Blackwell GPU hosts the simulation envi-
+ronment for closed-loop evaluation.
+Training
+Dataset
+Jetson
+Orin NX
+RTX PRO 4000
+Blackwell
+NVIDIA GeForce
+RTX 5090
+VLA Model
+Evaluation
+Fig. 3.
+Experimental setup of the VLA-HIL framework, including model
+training, remote and edge inference, and closed-loop simulation.
+The simulation environment runs NVIDIA Isaac Sim 6.0.
+We use a Franka Panda [25] manipulator with seven revolute
+joints and a two-finger gripper for tabletop manipulation.
+The physics simulation runs at 60 Hz, while robot joint
+commands are updated at 20 Hz. The initial object positions
+are randomized within a predefined workspace, and the sim-
+ulation is reset between episodes. We adopt SmolVLA [26],
+a compact VLA model designed for computationally efficient
+robotic manipulation, whose lightweight architecture makes
+it suitable for investigating VLA inference on resource-
+constrained embedded platforms. Both the RTX 5090 and
+Jetson Orin NX execute the same fine-tuned SmolVLA
+checkpoint and interact with the simulation host through the
+closed-loop HIL framework. This enables a comparison of
+hardware-dependent inference performance and its impact on
+robotic task execution.
+
+
+0.0 s
+3.0 s
+6.0 s
+8.5 s
+Fig. 4.
+Example expert demonstration sequence for the grasping task in
+Isaac Sim.
+Tasks and Policy Training We consider two tabletop ma-
+nipulation tasks: grasping and pushing. The SmolVLA policy
+is fine-tuned on a LeRobot-formatted dataset comprising 80
+expert demonstrations (14,850 frames at 20 Hz), generated
+by a scripted controller in Isaac Sim. Each demonstration
+contains RGB observations, robot joint states, corresponding
+action targets, and natural-language task instructions. The
+observations consist of a 256 × 256 RGB image and a nine-
+dimensional proprioceptive state, including seven arm joints
+and two gripper joints. The policy predicts action chunks
+of 50 joint-position commands, corresponding to a 2.5 s
+prediction horizon at 20 Hz. Fig. 4 illustrates an example
+expert demonstration of the grasping task.
+Training is conducted on a single NVIDIA RTX 5090
+GPU for 5,000 optimization steps, using a batch size of 64
+and a random seed of 7. We employ the AdamW optimizer
+with a learning rate of 1×10−4. The vision encoder is frozen,
+while the action expert is fine-tuned. The total training time
+is approximately 0.45 hours. A single multi-task policy is
+trained and subsequently deployed on both inference plat-
+forms. For each task and platform, we conduct 100 evaluation
+episodes across five independent evaluation seeds, with 20
+episodes per seed and randomized initial object positions.
+The same evaluation seeds are used across platforms to
+ensure a consistent comparison. Task performance is assessed
+using the metrics defined in Section II-B.
+B. Experimental Results
+Task-Level Performance: We first evaluate the closed-loop
+performance of SmolVLA on two inference platforms: an
+NVIDIA GeForce RTX 5090 server and an NVIDIA Jetson
+Orin NX embedded board. Both platforms execute the same
+fine-tuned policy and interact with the same simulation
+environment. For each task and platform, 100 episodes
+are conducted across 5 evaluation seeds, with 20 episodes
+per seed and randomized initial object positions. Table I
+summarizes the success rate (SR), inference latency (IL),
+task completion time (TCT), and average joint jerk (AJJ).
+The RTX 5090 achieves substantially lower inference la-
+tency than the Jetson Orin NX. For grasping and pushing, the
+mean inference latency increases from 177.03 and 172.66 ms
+on the RTX 5090 to 858.34 and 844.84 ms on the Jetson
+Orin NX, respectively, corresponding to approximately 4.9×
+higher latency on the embedded platform. This difference
+is accompanied by a degradation in closed-loop task per-
+formance. The grasping success rate decreases from 67.0%
+to 47.0%, while the pushing success rate decreases from
+45.0% to 10.0%, indicating that the performance gap varies
+across tasks. The Jetson Orin NX also exhibits longer task
+completion times and higher AJJ values. For grasping, TCT
+increases from 9.89 to 11.21 s, while AJJ increases from
+56.12 to 70.55 rad/s3. Similarly, pushing TCT increases from
+10.83 to 14.69 s, accompanied by an increase in AJJ from
+49.10 to 68.87 rad/s3. These observations indicate slower and
+less smooth robotic execution under the evaluated embedded
+inference conditions. Overall, the results demonstrate that
+hardware configurations with different inference performance
+can exhibit substantially different closed-loop task outcomes.
+They also highlight the importance of evaluating inference
+efficiency together with robotic task performance, rather than
+relying solely on inference-level benchmarks.
+TABLE I
+CLOSED-LOOP TASK PERFORMANCE COMPARISON BETWEEN RTX 5090
+AND JETSON ORIN NX INFERENCE.
+Task
+SR (%) ↑
+IL (ms) ↓
+TCT (s) ↓
+AJJ (rad/s3) ↓
+NVIDIA GeForce RTX 5090
+Grasping
+67.0 ± 6.7
+177.03 ± 2.63
+9.89 ± 0.94
+56.12 ± 11.23
+Pushing
+45.0 ± 7.1
+172.66 ± 10.19
+10.83 ± 0.81
+49.10 ± 11.13
+NVIDIA Jetson Orin NX
+Grasping
+47.0 ± 8.4
+858.34 ± 1.56
+11.21 ± 1.09
+70.55 ± 14.96
+Pushing
+10.0 ± 7.1
+844.84 ± 3.32
+14.69 ± 4.39
+68.87 ± 11.42
+Next, we investigate the impact of DVFS on closed-
+loop task performance. For each of the 9 fixed-frequency
+configurations and the default governor, we conduct 15
+episodes per task using identical initial task conditions. Fig. 5
+illustrates the resulting task success rates of SmolVLA under
+different CPU and GPU frequency configurations. As shown
+in Fig. 5(a), grasping performance is particularly sensitive to
+CPU frequency. At the lowest CPU frequency of 115 MHz,
+no successful episodes are observed, regardless of GPU
+frequency. Increasing the CPU frequency to 1037 MHz still
+results in a 0% success rate, whereas at 1984 MHz, grasping
+achieves success rates of 80%, 80%, and 60% across the
+three GPU configurations. In contrast, pushing exhibits a
+different sensitivity to CPU and GPU frequencies, as shown
+in Fig. 5(b). At 1037 MHz CPU frequency, increasing the
+GPU frequency from 306 to 918 MHz improves the observed
+success rate from 20% to 53%. However, at 1984 MHz CPU
+frequency, the success rate varies between 13% and 27%,
+without a consistent improvement at higher GPU frequencies.
+This non-monotonic behavior suggests that increasing com-
+putational resources does not necessarily improve closed-
+loop performance across different tasks.
+Overall, the results reveal task-dependent sensitivity to
+hardware operating conditions. While higher CPU frequen-
+cies generally benefit grasping under the tested configura-
+tions, pushing exhibits a more complex relationship between
+computational resources and task success. These findings
+highlight the importance of evaluating DVFS configurations
+through closed-loop robotic execution rather than relying
+solely on inference-level performance.
+
+
+115
+1037
+1984
+CPU frequency (MHz)
+306
+612
+918
+GPU frequency (MHz)
+0
+0
+80
+0
+0
+80
+0
+0
+60
+(a) Grasping success (%)
+115
+1037
+1984
+CPU frequency (MHz)
+306
+612
+918
+GPU frequency (MHz)
+0
+20
+13
+0
+40
+27
+0
+53
+27
+(b) Pushing success (%)
+0
+20
+40
+60
+80
+100
+0
+20
+40
+60
+80
+100
+Fig. 5.
+Task success rates of SmolVLA under different CPU-GPU
+frequency configurations on the Jetson Orin NX: (a) grasping and (b)
+pushing.
+115
+1037
+1984
+CPU frequency (MHz)
+306
+612
+918
+GPU frequency (MHz)
+--
+--
+100
+--
+--
+102
+--
+--
+105
+(a) Grasping total energy (J)
+115
+1037
+1984
+CPU frequency (MHz)
+306
+612
+918
+GPU frequency (MHz)
+--
+105
+99
+--
+107
+105
+--
+113
+108
+(b) Pushing total energy (J)
+101
+102
+103
+104
+100
+105
+110
+Fig. 6.
+Average total energy consumption of successful episodes under
+different CPU-GPU frequency configurations: (a) grasping and (b) pushing.
+Gray cells indicate configurations without successful episodes.
+Energy Consumption: Fig. 6 presents the total energy
+consumption of successful task executions under different
+CPU-GPU frequency configurations. The default governor
+achieves mean total energy consumption of 96 J and 98 J for
+grasping and pushing, respectively. For grasping, successful
+executions are observed only at the highest CPU frequency
+of 1984 MHz. As shown in Fig. 6(a), increasing the GPU
+frequency from 306 to 918 MHz increases the average total
+energy from 100 to 105 J. However, the corresponding task
+success rate does not improve consistently, remaining at
+80% for 306 and 612 MHz before decreasing to 60% at
+918 MHz. This indicates that higher GPU frequency does
+not necessarily provide additional benefits in either task
+reliability or energy consumption. For pushing, Fig. 6(b)
+shows a different trend. At 1037 MHz CPU frequency,
+increasing GPU frequency from 306 to 918 MHz increases
+average total energy from 105 to 113 J, while task success
+improves from 20% to 53%. At 1984 MHz CPU frequency,
+the lowest observed average energy is 99 J at 306 MHz GPU
+frequency, increasing to 108 J at 918 MHz. Nevertheless, the
+task success rates remain relatively low, ranging from 13%
+to 27%.
+These results demonstrate that the relationship between
+computational resources, task reliability, and energy con-
+sumption is task-dependent. In particular, configurations
+with higher task success rates may incur greater energy
+consumption per successful execution. Therefore, energy
+efficiency and task reliability should be evaluated jointly
+when selecting hardware operating configurations for closed-
+loop VLA deployment.
+VI. CONCLUSION
+In this paper, we presented VLA-HIL, a closed-loop HIL
+framework for hardware-aware evaluation of VLA models
+on resource-constrained embedded platforms. The frame-
+work integrates physical embedded computing hardware with
+physics-based robotic simulation, enabling joint evaluation
+of inference efficiency, energy consumption, and closed-loop
+task performance. We evaluated VLA-HIL using SmolVLA
+on grasping and pushing tasks in NVIDIA Isaac Sim, with
+inference executed on an NVIDIA Jetson Orin NX. Ex-
+perimental results reveal substantial differences in inference
+latency, task success rates, and energy consumption across
+CPU and GPU frequency configurations. Future work will
+investigate adaptive resource management and latency-aware
+action scheduling to improve the energy efficiency and
+reliability of embedded VLA-based robotic systems.
+ACKNOWLEDGMENT
+The authors used ChatGPT to improve the language and
+grammar throughout this manuscript. The authors reviewed
+and edited the content as needed and take full responsibility
+for the accuracy and integrity of this publication. This work
+has been financially supported by the Academy of Finland
+funded projects 357220 - DOMINIC (Developmental Multi-
+Robot Systems in Cognitive Manufacturing), and by Neles
+Oy 30 Years Foundation.
+REFERENCES
+[1] J. Zhang, J. Huang, S. Jin, and S. Lu, “Vision-language models for
+vision tasks: A survey,” IEEE transactions on pattern analysis and
+machine intelligence, vol. 46, no. 8, pp. 5625–5644, 2024.
+[2] W. Guan, Q. Hu, A. Li, and J. Cheng, “Efficient vision-language-
+action models for embodied manipulation: A systematic survey,” arXiv
+preprint arXiv:2510.17111, 2025.
+[3] H. Fang, Y. Liu, Y. Du, L. Du, and H. Yang, “Sqap-vla: A synergistic
+quantization-aware pruning framework for high-performance vision-
+language-action models,” arXiv preprint arXiv:2509.09090, 2025.
+[4] C. Yang, Y. Hu, Y. Ma, Y. Yang, J. Tan, and H. Fan, “Realtime-vla
+v2: Learning to run vlas fast, smooth, and accurate,” arXiv preprint
+arXiv:2603.26360, 2026.
+[5] T. Jiang, X. Jiang, Y. Ma, X. Wen, B. Li, K. Zhan, P. Jia, Y. Liu,
+S. Sun, and X. Lang, “The better you learn, the smarter you prune:
+Towards efficient vision-language-action models via differentiable
+token pruning,” in 2026 IEEE International Conference on Robotics
+and Automation (ICRA).
+IEEE, 2026, pp. 20 645–20 652.
+[6] S. Xu, Y. Wang, C. Xia, D. Zhu, T. Huang, and C. Xu, “Vla-
+cache: Efficient vision-language-action manipulation via adaptive to-
+ken caching,” Advances in Neural Information Processing Systems,
+vol. 38, pp. 164 448–164 473, 2026.
+[7] K. Pertsch, K. Stachowicz, B. Ichter, D. Driess, S. Nair, Q. Vuong,
+O. Mees, C. Finn, and S. Levine, “Fast: Efficient action tokenization
+for vision-language-action models,” arXiv preprint arXiv:2501.09747,
+2025.
+[8] M. M. S. Aly, M. Gao, G. Hills, C.-S. Lee, G. Pitner, M. M. Shulaker,
+T. F. Wu, M. Asheghi, J. Bokor, F. Franchetti et al., “Energy-efficient
+abundant-data computing: The n3xt 1,000 x,” Computer, vol. 48,
+no. 12, pp. 24–33, 2015.
+[9] M. Zawalski, W. Chen, K. Pertsch, O. Mees, C. Finn, and S. Levine,
+“Robotic control via embodied chain-of-thought reasoning,” arXiv
+preprint arXiv:2407.08693, 2024.
+[10] Q. Zhao, Y. Lu, M. J. Kim, Z. Fu, Z. Zhang, Y. Wu, Z. Li, Q. Ma,
+S. Han, C. Finn et al., “Cot-vla: Visual chain-of-thought reasoning
+for vision-language-action models,” in 2025 IEEE/CVF Conference
+on Computer Vision and Pattern Recognition (CVPR).
+IEEE, 2025,
+pp. 1702–1713.
+
+
+[11] A. Brohan, N. Brown, J. Carbajal, Y. Chebotar, X. Chen, K. Choro-
+manski, T. Ding, D. Driess, A. Dubey, C. Finn et al., “Rt-2: Vision-
+language-action models transfer web knowledge to robotic control,”
+arXiv preprint arXiv:2307.15818, 2023.
+[12] K. Black, N. Brown, D. Driess, A. Esmail, M. Equi, C. Finn,
+N. Fusai, L. Groom, K. Hausman, B. Ichter et al., “π0: A Vision-
+Language-Action Flow Model for General Robot Control,” arXiv
+preprint arXiv:2410.24164, 2024.
+[13] M. J. Kim, K. Pertsch, S. Karamcheti, T. Xiao, A. Balakrishna,
+S. Nair, R. Rafailov, E. Foster, G. Lam, P. Sanketi et al., “Open-
+vla: An open-source vision-language-action model,” arXiv preprint
+arXiv:2406.09246, 2024.
+[14] Y. Wei, C. Wu, and H. Haghbayan, “Can explicit physical fea-
+sibility benefit vla learning? an empirical study,” arXiv preprint
+arXiv:2604.17896, 2026.
+[15] P. Intelligence, K. Black, N. Brown, J. Darpinian, K. Dhabalia,
+D. Driess, A. Esmail, M. Equi, C. Finn, N. Fusai et al., “π0.5: A
+vision-language-action model with open-world generalization,” arXiv
+preprint arXiv:2504.16054, 2025.
+[16] J. Wen, Y. Zhu, J. Li, M. Zhu, Z. Tang, K. Wu, Z. Xu, N. Liu,
+R. Cheng, C. Shen et al., “Tinyvla: toward fast, data-efficient vision-
+language-action models for robotic manipulation,” IEEE Robotics and
+Automation Letters, vol. 10, no. 4, pp. 3988–3995, 2025.
+[17] Y. Yang, Y. Wang, Z. Wen, L. Zhongwei, C. Zou, Z. Zhang,
+C. Wen, and L. Zhang, “Efficientvla: Training-free acceleration and
+compression for vision-language-action models,” Advances in Neural
+Information Processing Systems, vol. 38, pp. 40 891–40 914, 2026.
+[18] H. Lyu, Z. Pang, K. Bhimavarapu, and G. Yang, “Impacts of wireless
+on robot control: The network hardware-in-the-loop simulation frame-
+work and real-life comparisons,” IEEE Transactions on Industrial
+Informatics, vol. 19, no. 9, pp. 9255–9265, 2022.
+[19] Y. Liu, J. Zhang, X. Xiang, and J. Liu, “Design, implementation
+and verification of hardware-in-the-loop control system for work-class
+rovs,” Ocean Engineering, vol. 313, p. 119605, 2024.
+[20] B. Meyers and J. G. Mangelson, “Testing and evaluation of underwater
+vehicle using hardware-in-the-loop simulation with holoocean,” in
+OCEANS 2025 – Great Lakes.
+IEEE, 2025, pp. 1–8.
+[21] B. Zhang, Y. Zhang, J. Ji, Y. Lei, J. Dai, Y. Chen, and Y. Yang,
+“Safevla: Towards safety alignment of vision-language-action model
+via constrained learning,” Advances in Neural Information Processing
+Systems, vol. 38, pp. 153 335–153 373, 2026.
+[22] Z. Yang, Q. Wang, Y. Wang, X. Guo, B. Yu, S. Liu, J. Xu,
+H. Dong, and M. Li, “Jetson-pi: Towards onboard real-time robot
+control via foresight-aligned asynchronous inference,” arXiv preprint
+arXiv:2607.12659, 2026.
+[23] NVIDIA,
+“Isaac
+Sim
+Documentation,”
+accessed:
+2026-09-19.
+[Online]. Available: https://docs.isaacsim.omniverse.nvidia.com/latest/
+index.html
+[24] E. Le Sueur and G. Heiser, “Dynamic voltage and frequency scaling:
+The laws of diminishing returns,” in Proceedings of the 2010 interna-
+tional conference on Power aware computing and systems, 2010, pp.
+1–8.
+[25] S. Haddadin, S. Parusel, L. Johannsmeier, S. Golz, S. Gabl, F. Walch,
+M. Sabaghian, C. J¨ahne, L. Hausperger, and S. Haddadin, “The
+franka emika robot: A reference platform for robotics research and
+education,” IEEE robotics & automation magazine, vol. 29, no. 2, pp.
+46–64, 2022.
+[26] M. Shukor, D. Aubakirova, F. Capuano, P. Kooijmans, S. Palma,
+A. Zouitine, M. Aractingi, C. Pascal, M. Russi, A. Marafioti et al.,
+“Smolvla: A vision-language-action model for affordable and efficient
+robotics,” arXiv preprint arXiv:2506.01844, 2025.

@@ -1,0 +1,899 @@
+Fully On-Board: Real-Time Multimodal
+VLA Navigation on Embedded Hardware
+Peter B¨ohm, Saimunur Rahman, Abdelwahed Khamis,
+Sagun Man Singh Shrestha, Chris McCool, and Peyman Moghadam
+Fig. 1: Edge deployment of a Gemma-4-based VLA. GemNav, a Gemma-4 navigation policy with a single-shot discrete readout,
+trained on SCAND (0), is exported to ONNX by graph surgery on the training host (1), then built into TensorRT engines and
+validated on each edge device (2), and deployed fully on-board (3).
+Abstract—Vision-language-action
+(VLA)
+models
+bring
+foundation-model perception to robot navigation, but they are
+commonly evaluated with the model off-board, while a robot
+in the field must run its policy on an embedded computer.
+We propose a deployment method that brings GemNav, a
+Gemma-4-based navigation VLA, fully on-board NVIDIA Jetson
+Thor and Orin: a single-forward discrete readout that removes
+the
+autoregressive
+action-decoding
+loop,
+a
+strongly-typed
+TensorRT export with precision assigned per component by
+graph surgery, and behavioral validation gates. The deployed
+engines run one control tick in 261 ms on Thor and 398 ms on
+Orin, track the PyTorch reference to within centimeters per
+goal modality, and reproduce its obstacle-avoidance behavior;
+with the same checkpoint, the autoregressive path takes 962 ms.
+An empirical study of the remaining deployment levers finds
+that on this hardware integer quantization buys memory at the
+cost of latency and energy: four-bit weights cut peak memory
+by about 30% but add 42–138% latency and lose the image-goal
+modality. Export failures are silent, and an engine can build,
+emit plausible trajectories, and be blind; the proposed gates
+catch what offline parity metrics miss.
+I. INTRODUCTION
+Vision-language-action (VLA) models bring foundation-
+model perception to robot navigation. To achieve this, they fre-
+quently build on top of a pretrained vision-language backbone
+which inherits open-world visual grounding from internet-
+scale pretraining [25, 12, 1]. This approach has been success-
+fully used to learn policies that can navigate to goals given as
+images, language, or poses through environments they were
+never trained in [4, 8, 2]. A difficulty frequently faced when
+The authors are with CSIRO Robotics, Brisbane, Australia. Corresponding
+author: Peter B¨ohm (peter.bohm@csiro.au).
+deploying such models is how to ensure they are executable
+on robots, which are a resource limited environment.
+To date, most such models build on a small set of
+open vision-language backbones. Examples of this include
+Llama-2 through Prismatic in OpenVLA and its navigation
+descendant OmniVLA [12, 10, 8], PaLI-X in RT-2 [25],
+PaliGemma in π0 [1], VILA in NaVILA [4], and Qwen2.5-
+VL in JanusVLN [20]; the choice of backbone is itself the
+subject of recent benchmarking [21]. Gemma-4 [6] is a natural
+next backbone, with native vision and open weights from 2B
+to 31B, but no recipe exists for running a Gemma-4-based
+VLA on an embedded GPU. LiteRT-LM, Google’s published
+pathway for quantized on-device Gemma, does not run the
+model on the Jetson GPU, and its CPU backend falls far short
+of the required control rate.
+To get on the robot, these models make use of common
+optimization approaches such as quantization [22, 18, 24, 15]
+and on-device runtimes such as llama.cpp [17, 19]. Recent
+studies have found that one of the dominant costs is to decode
+the autoregressive action which can account for up to 75%
+of end-to-end VLA latency [16]. One way to solve this is
+to restore parallel decoding as was the case for manipulation
+VLAs in [11] and more recently GemNav [2] follows the same
+design for navigation, where eight waypoints and a stop class
+are output during a single forward pass. Currently, boutique
+exporters have to be built for each backbone usually to ensure
+for a specific given input set it provides close to the relevant
+output. Missing from this is a structured approach to confirm
+that not only is the graph correct but also that potential failure
+points are actively queried.
+arXiv:2612.12066v1  [cs.RO]  7 Dec 2026
+
+
+To address this we provide a structured approach to op-
+timize and validate a VLA model for the task of robot
+navigation. We choose a new backbone, Gemma-4 [6], for
+which there exists no current recipe for optimized deployment
+on embedded systems, and use GemNav [2], a Gemma-4-
+based navigation VLA, as the worked example. To do this,
+we produce a graph (network) that from a single-forward
+pass provides a discrete estimate of the actions to perform.
+Further, we introduce key validation stages/gates to ensure
+that the optimized model performs as expected. This results
+in a Gemma-4 based navigation model that runs on consumer-
+level hardware such as a Jetson Thor or Orin at 261 ms
+per tick or 398 ms respectively. Such a model is not only
+performant in terms of speed but also maintains precision with
+regards to reaching the desired location (within centimeters)
+and retaining its obstacle-avoidance behavior. In doing so, we
+make the following contributions:
+• an export recipe for the Gemma-4 backbone, which no
+off-the-shelf exporter handles: the embedding lookups,
+the vision tower, and the language model with its readout
+head are exported separately, each at its own precision,
+and joined at inference time;
+• a same-checkpoint, same-device measurement of the
+autoregressive decoding cost: a single-forward discrete
+readout cuts per-tick latency on Jetson Thor from 962 ms
+to 261 ms;
+• a validation methodology of five gates, three numeric
+(merge, decomposition, parity) each paired with a be-
+havioral one (blindness, obstacle overlay); the blindness
+gate zeroes the image features and requires the trajectory
+to change, catching an engine that builds, drives, and is
+blind;
+• an empirical study of the remaining deployment levers
+on Jetson (runtime, precision recipe, integer quantization,
+vision-feature caching, power mode): quantization is a
+memory lever, not a latency or energy lever.
+II. RELATED WORK
+The autoregressive bottleneck. Profiling of VLA policies
+on embedded hardware attributes up to 75% of end-to-end
+latency to the memory-bound action-generation phase [16],
+and a survey of embodied foundation models at the edge
+reports autoregressive policies bandwidth-bound across plat-
+forms [7]. Systems responses hide this phase rather than
+remove it: ActionFlow overlaps the decode of one control
+step with the prefill of the next [5], and Jetson-PI runs
+the policy asynchronously on Orin, correcting for actions
+computed on stale observations [19]. OpenVLA-OFT showed
+for manipulation that the loop can be removed outright, with
+parallel decoding improving both throughput and success [11];
+GemNav’s readout follows the same design (Section III), and
+this paper measures what its removal is worth on the robot’s
+own computer.
+Navigation VLAs on real robots. NaVILA couples a VLA
+that emits mid-level actions in language with a learned loco-
+motion policy on legged robots [4]. AsyncVLA addresses the
+same constraint we do from the opposite side of the network
+link: a 76M-parameter adapter on the robot’s Orin executes
+trajectories guided by an 8B foundation navigator on a remote
+workstation, and tolerates link delays of several seconds [9].
+In this paper the foundation model itself runs on the robot; no
+off-board compute or link tolerance is required.
+VLA quantization methods. QuantVLA, QVLA, and DyQ-
+VLA advance post-training quantization for manipulation
+VLAs and evaluate on LIBERO-family benchmarks [22, 18,
+24]. Their reported speedups are desktop-GPU results: QVLA
+measures on an RTX 4090 and DyQ-VLA serves inference
+from an A100 with custom INT4 kernels. On Jetson with
+deployable kernels we measure the opposite sign: quantization
+buys memory but costs latency and accuracy.
+Edge deployment systems. LiteVLA-Edge is the closest in
+genre: a compact VLA quantized to 4 bits and served by
+llama.cpp on Orin inside a ROS 2 stack, reported at 150 ms
+end-to-end [17]; its evaluation is timing-only, with no task-
+performance accounting. A component-wise study of small-
+VLM quantization on Jetson reports INT4 slowing token gen-
+eration through dequantization overhead and per-component
+precision sensitivity [15], consistent with what we measure at
+8B scale. These works deploy compact models; we deploy the
+foundation model itself and validate its behavior, not only its
+timing.
+III. PRELIMINARIES
+Gemma-4 pairs a vision tower with a decoder-only language
+model (Figure 2). The vision tower is a SigLIP-style Vision
+Transformer (ViT, 16 layers) that encodes each 224×224
+image into 512 tokens; its features are scattered into reserved
+image slots of the text sequence. The language model runs 35
+decoder layers with multi-query attention (MQA) and dual
+rotary position embedding (RoPE), followed by the output
+head.
+The distinguishing component is the per-layer embedding
+(PLE) path. Besides the standard token-embedding table,
+Gemma-4 carries a second table whose projected rows are
+fed into every decoder layer, not only the first. Before both
+lookups, image-token positions are substituted with the pad
+token; the image content enters through the vision features
+alone. An export that omits this substitution feeds wrong PLE
+rows for every image token into all 35 layers.
+GemNav [2] is a navigation policy built on a Gemma-
+4 backbone, adapted with low-rank adaptation (LoRA) and
+trained end to end. Because Gemma-4 ships with a vision
+tower, no encoder is bolted on or separately engineered, unlike
+Llama-2-based VLAs. The goal is given per modality: a goal
+image, a 2D pose, or both. Architectural and training details
+are in [2].
+The action space is discrete: every waypoint coordinate
+is a class over value bins rather than a regressed number.
+The policy emits eight waypoints and a three-way stop class
+through this value-bin codec: 64 bins spanning ±15 m, a bin
+width of 0.469 m, soft-decoded by softmax expectation over
+bin centers. This bin width is the unit of every export-fidelity
+
+
+Fig. 2: Gemma-4 structure as seen by the exporter. Red blocks
+are the parts standard tooling does not handle: the per-layer-
+embedding (PLE) tables whose rows enter every decoder layer,
+the pad substitution and image-feature scatter between the
+branches, and the data-dependent NonZero in the vision tower.
+Dimensions shown are for the 2B variant.
+Fig. 3: Per-tick inference dataflow of the single-shot export.
+Color encodes precision: blue components run in fp32; orange
+engines run fp16 weights with the fp32 islands of Table I. The
+dashed decoder engine exists only in the AR export used for
+the ablation.
+tolerance in Section IV-C. GemNav is single-shot: a readout
+head predicts the bin logits of all eight waypoints and the stop
+class from one forward pass; no autoregressive (AR) decode
+loop runs.
+Single-pass prediction is the prevalent design wherever real-
+time control is the goal. RT-1 predicted binned actions in one
+forward pass to meet its control budget [3]; ACT predicts
+chunked actions with a regression head [23]; compact navi-
+gation policies predict waypoints in a single forward [13, 14];
+OpenVLA-OFT restored parallel decoding for manipulation
+VLAs [11]. Token-by-token action decoding is the excep-
+tion that vision-language-model (VLM) interface VLAs intro-
+duced, and it is expensive [16]; this paper therefore uses the
+single-forward readout throughout.
+TABLE I: Precision recipe per exported component. Weights
+inside the TRT engines are fp16; the listed operations remain
+fp32 through explicit graph casts.
+Component
+Runtime
+Weights
+fp32 islands
+Embedding subgraph
+ORT-CPU
+fp32
+entire subgraph
+Vision engine
+TRT
+fp16
+attention, norms, NonZero
+Prefill + readout head
+TRT
+fp16
+attention, RMSNorm,
+dual-RoPE, softmax,
+output head
+Decoder engine (AR)
+TRT
+fp16
+as prefill
+IV. METHOD
+The proposed method turns the trained GemNav checkpoint
+into validated engines on each device (Figure 1): precision is
+assigned per component by explicit graph surgery, the exported
+components are stitched into the per-tick pipeline by host-
+side glue, and every build must pass behavioral gates before
+it drives the robot.
+Three parts of the Gemma-4 structure are not handled by
+standard export tooling,1 and they are the highlighted blocks in
+Figure 2: the PLE lookup with its pad-substitution semantics,
+the data-dependent image-feature scatter between the two
+branches, and a data-dependent NonZero pattern inside the
+vision tower. The embedding lookups are further constrained
+in practice: as memory-bound gathers over large tables they
+gain nothing from the GPU, and the CPU runtime that executes
+them provides no fp16 kernels, so this component runs in fp32.
+The vendor quantization pathway fails on Jetson. Google’s
+published route for on-device Gemma is LiteRT-LM, whose
+bundles ship quantized weights; on Jetson its GPU back-
+end does not run Gemma-4, and its CPU backend does
+not approach the control budget. Neither does any other
+off-the-shelf runtime take this model onto the Jetson GPU:
+onnxruntime-genai does not support the Gemma-4 struc-
+ture, and no CUDA-13 aarch64 build of onnxruntime-gpu
+exists.
+A. Component-wise precision under strong typing
+TensorRT (TRT) 11 is strictly strongly typed: precision is
+not a builder flag but a property of the graph itself, so every
+cast is an explicit graph-surgery edit. The resulting recipe
+is therefore stated exactly in the graph; Table I lists it per
+component: weights are fp16 and a fixed set of operations stays
+fp32. Table II lists the toolchain and the per-device engine
+builds.
+B. Exported inference components
+The single-shot export comprises three components (Fig-
+ure 3): (i) the embedding subgraph, (ii) the vision engine,
+and (iii) the prefill engine with the readout head. No decode
+loop is exported. Two glue steps run on the host between the
+1By standard tooling we mean the stock export paths for transformer VLMs:
+torch.onnx.export, the Hugging Face Optimum exporter (the basis of
+the public onnx-community Gemma builds), and TensorRT’s ONNX parser
+consuming the resulting graph unmodified.
+
+
+TABLE II: Deployment toolchain. Engines are rebuilt per
+device from the same ONNX export. The TRT builder version
+is part of the recipe: TRT 10.13 miscompiled this graph (6 of
+18 teacher-forced positions matched); 10.16 and 11.1 compile
+it correctly.
+Thor
+Orin
+Device
+Jetson AGX Thor
+Jetson AGX Orin
+GPU architecture
+Blackwell (SM110)
+Ampere (SM87)
+JetPack / CUDA
+7.2 / 13.2
+7.2 / 13.2
+TensorRT
+11.1
+10.16
+ONNX Runtime
+1.27
+1.27
+Export (PyTorch / ONNX opset)
+2.12.1 / opset 18
+components: the PLE pad substitution and the scatter of image
+features into their prompt slots.
+The embedding subgraph produces the text embeddings and
+the projected PLE rows for all 35 decoder layers from the
+input ids. It runs in fp32 on the ONNX Runtime (ORT) CPU
+backend, where its index-heavy gather operations are cheap
+and fp16 kernels do not exist. Its outputs are assembled with
+the vision features on the host into the prefill inputs.
+The vision engine is a TRT engine exported with a dynamic
+image axis: one build serves any number of images per tick.
+The image count is a symbolic dimension of the exported
+graph, and the engine is built with an optimization profile over
+that dimension, so a single engine binary executes whatever
+set of frames a tick supplies.
+Vision features are cached per frame. The goal image is
+encoded once per run, and each history frame is reused from
+the tick in which it was the current frame, so a tick encodes
+exactly one fresh frame regardless of history depth; the cache
+holds one entry per prompt image plus the incoming frame.
+Together with the dynamic image axis, this cache is what
+makes the history configurations affordable (Section VI-B).
+The prefill engine, a second TRT engine, consumes the
+assembled sequence and produces the bin logits of all eight
+waypoints and the stop class in one forward pass; the readout
+head is exported as part of this graph.
+The AR export carries the same three subgraphs plus a
+key-value (KV) cached decoder engine. The decoder engine
+performs one forward per emitted token, extending the caches
+the prefill engine produced, at roughly 29 ms per step on
+Thor; a trajectory’s token sequence therefore costs that many
+sequential steps, and this decode phase accounts for the bulk
+of the AR tick.
+C. Validating the exported model
+The exported engine must reproduce the behavior of the
+model it was exported from. We propose five validation
+gates: (i) the merge gate, (ii) the decomposition gate, (iii) the
+blindness gate, (iv) the parity gate, and (v) the behavioral
+overlay. Offline parity has limited power against the failures
+that matter on a robot, so each gate states what it bounds and
+what it cannot see, and the numeric gates (i, ii, iv) are paired
+with behavioral ones (iii, v).
+Fig. 4: Behavioral overlay on obstacle footage: ego view and
+predicted paths during a barricade approach; squares mark
+the actuated waypoint. Each plot shows three paths from
+identical inputs: full-scale before quantization (red, drawn
+wide), successfully quantized (blue), and the logged path of
+a quantized export with miscompiled vision (black, dashed).
+The blind export’s maximum lateral excursion is 1.2 m versus
+2.9 m full-scale, with the same goal endpoint; the quantized
+engine matches the full-scale path to 0.02 m.
+Tolerances are fractions of the bin width (0.469 m), the
+quantization step of the action codec, and the signal they watch
+for is systematic growth along the path. Each gate therefore
+logs a per-waypoint deviation profile rather than a scalar.
+The merge gate compares waypoints before and after the
+LoRA merge that precedes export, with a tolerance of 10% of
+one bin. It bounds the merge step only and cannot see anything
+downstream of it.
+The decomposition gate compares the decomposed graph
+pipeline against the monolithic forward on the same weights.
+Both sides run in PyTorch, so the gate checks only the split
+into components and the host glue between them; the ONNX
+graphs and the engines are never exercised.
+The blindness gate zeroes the image features and requires
+the trajectory to move. Most navigation data is straight walks,
+so a pipeline whose vision features never reach the readout
+still emits plausible straight trajectories and passes every parity
+check; this gate is the one that catches the miscompiled-vision
+failure described in Section VII.
+The parity gate compares the engine against native PyTorch
+execution (eager mode) per modality: stop-class agreement,
+average displacement error (ADE), maximum waypoint delta,
+and bin-logit cosine, on a validation set selected by detour
+rather than by index, since the straight-walk majority is where
+every method looks correct. All waypoints are evaluated, and
+metrics are reported per modality.
+The behavioral overlay runs the engine on obstacle footage
+and overlays the interior path against PyTorch: the engine must
+reproduce the avoidance bow, not only the endpoint (Figure 4).
+Agreement of the bow across devices built from the same
+export (two CUDA architectures, two TRT major versions) is
+strong evidence of export fidelity.
+
+
+V. EXPERIMENTAL SETUP
+All experiments run on two embedded devices with an
+identical software line. Jetson AGX Thor and Jetson AGX Orin
+both run JetPack 7.2 and CUDA 13.2 (Table II); engines are
+rebuilt per device from the same ONNX export. Thor operates
+at the 120 W power mode and Orin at MAXN.
+Every single-shot number uses the same E2B checkpoint;
+the AR ablation uses an AR-trained checkpoint of the same
+architecture, as the single-shot checkpoint cannot run the AR
+path.
+Offline evaluation uses one in-distribution and one out-of-
+distribution set. SCAND is the training distribution; Token-
+Walker v1p0 is out-of-distribution; data and splits follow the
+GemNav paper [2]. Validation samples are selected by detour
+rather than by index. Metrics are reported per goal modality,
+never combined. ADE is the headline metric; FDE is reported
+only for image-only goals, since a pose goal fixes the predicted
+endpoint by construction.2
+Latency is reported as warm mean with p95 over a stated
+number of ticks, under the deployment profile: one fresh
+camera frame per tick, goal features cached. History con-
+figurations Hn add n past frames to the current one. The
+compared backends are native PyTorch and the TRT engines;
+torch.compile is not a viable third backend: compilation
+completes, but the compiled single-shot forward fails at exe-
+cution with a device-side assert on both devices (torch 2.12.1),
+while the AR forward compiles and runs.
+Closed-loop evaluation uses three course tiers of increasing
+difficulty on a Boston Dynamics Spot with the compute pay-
+load on-board: (i) image-goal navigation, (ii) obstacle avoid-
+ance, and (iii) longer-horizon navigation (a 30 m industrial-
+yard course). Each course is run five times per backend with
+fixed start and goal across backends. A run succeeds if the
+policy stops within X m of the goal; runs terminate on timeout,
+on a collision, or when the robot is stuck, and all three count
+as failures; collisions are not reported separately. The robot
+moves at up to 1 m/s, so a one-second tick corresponds to up
+to a meter of travel between decisions; the 1 s reference line in
+the latency figures marks this operating point. Metrics: moving
+time, distance traveled, stop distance, closest approach to the
+scoring goal, and SPL on the long-horizon tier.
+VI. RESULTS
+A. Accuracy relative to the full-scale model
+The export cost is small against the action discretization. On
+15 held-out validation samples spanning all goal modalities
+(Table III), the engine matches PyTorch’s stop decision on
+every sample on both devices, deviates by 0.007–0.008 m
+ADE, about 1.5% of one 0.469 m bin, and moves no waypoint
+by more than 0.17 bins; sub-bin deviations are meaningful
+because waypoints are soft-decoded expectations over bin
+2With a 2D pose goal the network places the final waypoint on the given
+goal coordinates, so FDE measures goal reproduction rather than navigation
+quality. Empirically, pose-goal FDE is ≈0.19 m, at the level of the bin
+discretization, in every configuration of Table V, including those whose
+interior paths degrade severely.
+Fig. 5: Predicted paths of the full-scale model (red, drawn
+wide) and the single-shot TRT engine (blue) on an in-
+distribution SCAND validation sample (top) and an out-of-
+distribution TokenWalker sample (bottom); squares mark the
+actuated waypoint. The engine tracks the full-scale model to
+within 0.016 m on both.
+TABLE III: Export fidelity: single-shot TRT engine against
+PyTorch, same checkpoint, 15 validation samples.
+Thor
+Orin
+Stop-class agreement
+15/15
+15/15
+ADE vs PyTorch (m)
+0.007
+0.008
+Max waypoint delta (bins)
+0.166
+0.142
+Bin-logit cosine
+1.0000
+1.0000
+centers, not bin centers themselves (Section III). On the
+two representative samples of Figure 5 (one in-distribution,
+one out-of-distribution), the engine tracks PyTorch to within
+0.016 m.
+Obstacle avoidance. Obstacle avoidance requires special
+attention: with a 2D pose goal, a policy can emit plausible tra-
+jectories with near-perfect endpoint error and small aggregate
+ADE while driving straight through an obstacle (Section IV-C).
+On obstacle footage the engine reproduces the avoidance
+behavior of the full-scale model. Across three frames of the
+barricade approach the engine’s maximum lateral excursion
+matches PyTorch to within 0.02 m (2.92, 2.11, 1.60 m against
+2.90, 2.09, 1.58 m), where the miscompiled-ViT export of
+Figure 4 bows at most 1.17 m and drives through the barricade.
+B. Latency
+Latency is stable under sustained load. Over 499 consecutive
+deployment ticks on each device (first tick excluded), the
+standard deviation stays below 1.2% of the mean, p99 is within
+3% of the mean, and the mean does not drift upward over the
+run, so neither device throttles at its reported power mode.
+The cold first tick, including engine load, is 1011 ms on Thor
+and 2161 ms on Orin. Replayed on logged robot footage rather
+than the synthetic benchmark inputs, the warm tick is 295 ms
+on Thor and 448 ms on Orin, 13% over the benchmark on
+both devices; these are the per-tick times of the closed-loop
+sessions (Section VI-E) and of Figure 1.
+Latency scales with prompt length (Figure 6). The measured
+prompt lengths are 347 tokens for a pose-only goal, 608 for
+image+pose, and 884, 1142, and 1658 for H1, H2, and H4.
+
+
+Fig. 6: Per-tick latency of the single-shot TRT engine by goal
+modality and history length. Darker segments: vision stage;
+lighter: prefill + readout. p95 is within 4% of the mean.
+The vision stage is nearly flat across configurations because
+history adds no new encoding work: each past frame was
+encoded when it was the current frame and its features are
+reused from the vision cache of Section IV-B, so every tick
+encodes exactly one fresh frame regardless of history depth.
+The history cost therefore lands entirely in the prefill, whose
+sequence grows with every added frame; the prefill stage
+overtakes the vision stage at H1 on Orin and between H2 and
+H4 on Thor. The TRT advantage is roughly constant along the
+history axis, about 1.2× on Thor and 1.9× on Orin.
+C. Memory
+For provisioning, an E2B deployment runs in 5.0 GiB of
+device memory on Thor and 10.1 GiB on Orin with the TRT
+engines, against 10.6 and 20.2 GiB for the PyTorch process:
+the export roughly halves the memory footprint. Both are load-
+transient peaks; at steady state TRT holds 1.7 GiB on Thor and
+7.6 GiB on Orin, PyTorch about 10 GiB.
+Quantization’s memory trade is analyzed with the other
+quantization effects in Section VI-F.
+D. Power and utilization
+Table IV reports sustained power during inference. Neither
+device shows throttling or upward latency drift over the
+capture. The two devices spend the same energy per inference,
+19.3 against 19.0 J; Thor simply spends it 1.5× faster. On Orin,
+MAXN against the 50 W mode buys 30% lower latency for
+about 8% more energy per inference.
+E. Closed-loop robot evaluation
+Figure 7 shows the closed-loop sessions on a Spot
+quadruped with the compute payload on-board: image-goal
+navigation from two start headings, an obstacle course under
+an image+pose goal, and a 41 m course at an off-grid site
+with no network coverage and no mains power. On the two
+car-park courses every run of every backend reached its goal
+(five runs per backend and course); per-run moving time agrees
+between the engines and the full-scale reference within about
+one second on a ≈21 s course, and both engines reproduce
+TABLE IV: Sustained power and energy during TRT infer-
+ence. Power is the sum of the GPU, CPU, and 5 V system
+rails; energy is per inference at the measured tick time. Thor’s
+tegrastats build reports no GPU-utilization line.
+Thor (120 W)
+Orin (MAXN)
+Orin (50 W)
+ms / tick
+263
+397
+565
+Sustained power (W)
+73.5
+47.7
+31.0
+Idle power (W)
+13.7
+7.5
+7.4
+GPU utilization
+–
+83%
+94%
+Hottest sensor ( ◦C)
+63.2
+65.1
+55.0
+Energy / inference (J)
+19.3
+19.0
+17.5
+Fig. 7: Closed-loop runs on Spot, individual trials: (a) image-
+goal navigation from two start headings (inset: the goal object),
+(b) the obstacle course (hatched: obstacle line, position approx-
+imate), (c) the 41 m off-grid course (gray: LiDAR footprint of
+the vegetation either side of the track), and (d) frames of one
+off-grid run on the ANYmal, start to stop. Star: commanded
+2D goal; circle: start. The full-scale reference runs on an off-
+board A6000 and is therefore absent in (c).
+the avoidance bow around the obstacle. The outcome is not
+specific to the reported power modes: car-park sweeps on an
+ANYmal quadruped at Thor 70 W, Thor MAXN, and Orin
+50 W also completed every run. On the off-grid course both
+engines completed three of three runs, stopping within 0.6 m
+of the commanded goal after ≈42 m traveled; the full-scale
+reference is absent there because no off-board compute was
+available, which is the deployment case this paper targets. The
+same course was repeated on an ANYmal quadruped with one
+failure in six runs across both engines.
+F. Ablations
+We isolate three factors: integer quantization, the decoding
+architecture, and the individual deployment levers.
+Integer quantization. The deployed engine already runs 16-
+bit weights, so the ladder continues to int8 and int4. Four-
+bit weights cut peak-allocated process memory by about 30%
+(10.0 to 6.9–7.7 GiB), far from the 4× of the weights alone,
+since activations and unquantized components dominate, but
+they add 42–138% latency and 38–149% energy per inference:
+the dequantization overhead slows the tick at similar power
+
+
+draw. 8-bit lowers Thor’s draw but runs 2.2× slower, for 31%
+more energy, and fails outright on Orin (a cublasLt error
+in the vision tower’s int8 matmul).
+Worse, 4-bit quantization breaks the policy on the image-
+only modality, and the damage is concentrated in the vision
+tower (Table V, Figure 8). Quantizing only the language
+backbone is nearly free (image-only ADE 0.78 to 0.84 m
+against the bf16 reference), while quantizing only the vision
+tower reproduces and exceeds the full-model collapse (3.50 m,
+spurious stops on 113 of 147 samples), and the ordering
+replicates out of distribution and at the 8-bit rung. This inverts
+the manipulation-VLA pattern of fragile action heads and
+robust vision encoders [18, 22] and is consistent with the fp32
+vision islands of the precision recipe (Table I); the readout
+head is attached in full precision and is never quantized, so
+the action-head axis is not testable here.
+The collapse is behavioral, not a metric shift. A spurious
+stop ends a navigation run: under 4-bit vision quantization,
+77% of in-distribution image-goal samples and 66% out-of-
+distribution halt this way, against zero and one sample at bf16,
+and the trajectories that survive are more than four times less
+accurate. Missed stops are identical across all configurations
+on both datasets, so the damage expresses as spurious, vision-
+driven stops; per-modality reporting exposes it: a combined
+ADE reads 1.18 against 1.00 and hides the collapse.
+What matters is what is quantized, not how many bits:
+LLM.int8 quantizes activations as well as weights, with an
+outlier scheme tuned for language-model activations, while nf4
+is weights-only, and the vision tower’s activation statistics take
+the int8 activation path badly. Int8 is therefore dominated on
+every measured axis, slowest, 4-bit’s energy, worst accuracy,
+and the fp16 engine is not merely the fastest rung but the only
+one that preserves the image-goal modality.
+AR decoding. The latency gain comes from the readout
+architecture, not from a compiler or runtime choice. On the AR
+path, torch.compile outperforms the TRT engine on both
+devices (774 against 962 ms on Thor, 1373 against 1499 ms
+on Orin; Figure 9), so the choice of runtime does not close
+the gap: the best AR path on either device remains more than
+3× slower than the single-shot TRT engine, even with the
+compiled path measured on cached inputs and the single-shot
+engine on the deployment profile. The single-shot forward
+itself is the configuration torch.compile cannot run, so
+the single-shot readout combined with the TRT export is the
+only path that reaches these tick times.
+Deployment levers. Table VI isolates the contribution of
+each deployment choice. Three levers buy latency at no
+measured fidelity cost: the single-shot readout (i; −73% on
+both devices against the AR engine), the TRT export (ii; −16%
+on Thor and −48% on Orin against PyTorch, at an ADE of
+at most 0.008 m), and Orin’s MAXN power mode (vi; −30%
+against the 50 W mode, for 8% more energy per inference).
+The precision recipe (iii) is the difference between a work-
+ing and a broken export: with it the engine tracks PyTorch
+to within 0.008 m (Table III); with blanket bf16 casting the
+exported model is broken. The dynamic image axis (iv) buys
+TABLE V: Per-component quantization sensitivity: ADE (m)
+per goal modality on 500 validation records per dataset, spu-
+rious stops on the image-only modality, and image-only FDE
+(m). †Collapsed on the image-goal modality: the policy stops
+spuriously on 41–77% of samples; ADE/FDE are computed
+on the surviving samples only.
+Dataset
+Config
+pose img+pose img-only Spur. FDE
+SCAND
+bf16 (reference)
+0.37
+0.32
+0.78
+0
+1.14
+(in-dist.)
+4-bit language only 0.37
+0.32
+0.84
+0
+1.27
+8-bit full model†
+0.90
+0.96
+4.11
+105
+7.43
+4-bit full model†
+0.58
+0.57
+3.65
+73
+6.60
+4-bit vision only†
+0.65
+0.79
+3.50
+113
+6.36
+TokenWalker bf16 (reference)
+0.70
+0.71
+2.07
+1
+3.61
+(OOD)
+4-bit language only 0.71
+0.72
+2.05
+1
+3.62
+8-bit full model†
+1.18
+1.24
+4.05
+52
+7.42
+4-bit full model†
+0.85
+0.86
+3.84
+59
+6.76
+4-bit vision only†
+0.97
+0.98
+4.10
+84
+7.09
+Fig. 8: Per-component 4-bit sensitivity on the image-only
+modality: ADE (left) and spurious-stop rate (right) per config-
+uration, on SCAND (in-distribution) and TokenWalker (OOD).
+Quantizing only the language backbone matches bf16; quan-
+tizing only the vision tower reproduces the full-model collapse
+on both datasets.
+one engine for every tick shape at a fidelity cost of 0.14 bins.
+latency.
+VII. DISCUSSION
+Engine behavior is sensitive to the TensorRT version. Re-
+building the AR engines with an identical recipe after Thor’s
+upgrade from TRT 11.1 to 11.2.1 increased per-tick latency
+from 794 ms to 962 ms, and the 11.1 engines no longer load,
+as engines are version-locked. TRT 10.13 miscompiled the
+same graph that 10.16, 11.1, and 11.2 compile correctly (Sec-
+tion IV-A): the engine built, ran without error, and produced
+garbage trajectories. Both change across versions, silently, so
+every reported number carries its builder version.
+What generalizes is the shape of the recipe rather than
+its versions. Across every working build, the operations that
+required fp32 islands are those that normalize or reduce over
+long sequences and those that produce the output distribution:
+attention, the normalization layers, and the readout head;
+weights tolerated fp16 throughout. The silent miscompiles we
+
+
+Fig. 9: AR decoding ablation: per-tick latency of every AR
+execution path against the single-shot TRT engine (warm
+means). AR rows use an AR-trained checkpoint (the single-
+shot checkpoint has no AR path) and an image-only goal; the
+Orin TRT AR engine is latency-only and parity-unverified;
+torch.compile rows use cached inputs, which favors
+them. Every AR path on Orin exceeds one second per tick.
+TABLE VI: Isolated contribution of each deployment lever.
+Latency deltas are Thor / Orin under the deployment profile at
+the performance power modes; fidelity effects are relative to
+the unmodified path.
+Lever
+∆latency
+Fidelity effect
+i Single-shot vs AR decoding
+−73% / −73%
+no effect
+ii TRT engine vs PyTorch
+−16% / −48%
+ADE ≤0.008 m
+iii fp32 islands vs blanket bf16
+not meaningful
+working vs broken
+iv Dynamic image axis
+not measured
+0.055 →0.142 bins
+v Vision-feature caching
+not measured
+no effect
+vi Orin MAXN vs 50 W mode
+– / −30%
+no effect
+vii 4-bit quantization
++42% / +138% img ADE 0.78 →3.65 m
+traced sat in data-dependent integer operations. As a heuris-
+tic for other VLA backbones: sequence-wide reductions and
+the output head in full precision, treat every data-dependent
+integer operation as a validation target, and accept a build on
+behavioral evidence, never on build success.
+The blindness of the failure reference had the same silent
+character, with precision in place of version. Casting the vision
+tower to blanket fp16 made TensorRT miscompile the patch-
+selection NonZero into an empty selection: the export built,
+the engine emitted plausible trajectories, and every image
+embedding was zero. The same graph runs sighted under
+ONNX Runtime and with fp32 attention and selection; nothing
+at build time distinguishes the three. This export is not a
+constructed baseline: it drove the robot through the obstacle
+course (Figure 4) and is the failure that motivated the blindness
+gate.
+VIII. CONCLUSION
+We deployed a multimodal foundation-model navigator
+fully on-board. The proposed single-forward discrete read-
+out and strongly-typed TensorRT export brought GemNav
+to 261 ms per tick on Jetson Thor and 398 ms on Orin;
+every autoregressive path remained more than 3× slower. The
+deployment path, not the model, proved to be where navigation
+breaks. Integer quantization saved memory but cost latency,
+energy, and the image-goal modality, and the toolchain failures
+were silent: a built engine could run without error and still be
+blind or wrong. The behavioral validation gates caught every
+such failure.
+REFERENCES
+[1] Kevin Black, Noah Brown, Danny Driess, et al. π0: A vision-language-
+action flow model for general robot control. In Robotics: Science and
+Systems (RSS), 2025.
+[2] Peter B¨ohm et al. GemNav: Discrete-token visual robot navigation using
+a multimodal large language model. arXiv preprint arXiv:2607.06882,
+2026.
+[3] Anthony Brohan et al. RT-1: Robotics transformer for real-world control
+at scale. In Robotics: Science and Systems (RSS), 2023.
+[4] An-Chieh Cheng et al. NaVILA: Legged robot vision-language-action
+model for navigation. In Robotics: Science and Systems (RSS), 2025.
+[5] Yuntao Dai et al. ActionFlow: A pipelined action acceleration for vision
+language models on edge. arXiv preprint arXiv:2512.20276, 2025.
+[6] Gemma Team. Gemma 4 model card. https://ai.google.dev/gemma/docs/
+core/model card 4, 2026. Google DeepMind.
+[7] Utkarsh Grover et al. Embodied foundation models at the edge: A survey
+of deployment constraints and mitigation strategies.
+arXiv preprint
+arXiv:2603.16952, 2026.
+[8] Noriaki Hirose, Catherine Glossop, Dhruv Shah, and Sergey Levine.
+OmniVLA: An omni-modal vision-language-action model for robot nav-
+igation. In IEEE International Conference on Robotics and Automation
+(ICRA), 2026.
+[9] Noriaki Hirose, Catherine Glossop, Dhruv Shah, and Sergey Levine.
+AsyncVLA: An asynchronous VLA for fast and robust navigation on
+the edge. arXiv preprint arXiv:2602.13476, 2026.
+[10] Siddharth Karamcheti et al. Prismatic VLMs: Investigating the design
+space of visually-conditioned language models. In International Con-
+ference on Machine Learning (ICML), 2024.
+[11] Moo Jin Kim, Chelsea Finn, and Percy Liang.
+Fine-tuning vision-
+language-action models: Optimizing speed and success. In Robotics:
+Science and Systems (RSS), 2025.
+[12] Moo Jin Kim et al. OpenVLA: An open-source vision-language-action
+model. In Conference on Robot Learning (CoRL), 2024.
+[13] Dhruv Shah et al. GNM: A general navigation model to drive any robot.
+In IEEE International Conference on Robotics and Automation (ICRA),
+2023.
+[14] Dhruv Shah et al. ViNT: A foundation model for visual navigation. In
+Conference on Robot Learning (CoRL), 2023.
+[15] Hyeju Shin, Chorwon Kim, Ryangsoo Kim, Hark Yoo, and Jaein Kim.
+Rethinking small VLM quantization: From component-wise analysis to
+hardware-aware edge deployment.
+arXiv preprint arXiv:2607.08029,
+2026. ICML 2026 Workshop on Hypothesis Testing.
+[16] Manoj Vishwanathan, Suvinay Subramanian, and Anand Raghunathan.
+Characterizing VLA models: Identifying the action generation bottle-
+neck for edge AI architectures. arXiv preprint arXiv:2603.02271, 2026.
+Workshop paper.
+[17] Justin Williams, Kishor Datta Gupta, Roy George, and Mrinmoy Sarkar.
+LiteVLA-Edge: Quantized on-device multimodal control for embedded
+robotics. arXiv preprint arXiv:2603.03380, 2026.
+[18] Yuhao Xu et al. QVLA: Not all channels are equal in vision-language-
+action model’s quantization. In International Conference on Learning
+Representations (ICLR), 2026.
+[19] Zebin Yang et al.
+Jetson-PI: Towards onboard real-time robot con-
+trol via foresight-aligned asynchronous inference.
+arXiv preprint
+arXiv:2607.12659, 2026.
+[20] Shuang Zeng et al. JanusVLN: Decoupling semantics and spatiality with
+dual implicit memory for vision-language navigation. In International
+Conference on Learning Representations (ICLR), 2026.
+[21] Jianke Zhang et al. VLM4VLA: Revisiting vision-language-models in
+vision-language-action models. In International Conference on Learning
+Representations (ICLR), 2026.
+[22] Jingxuan Zhang et al. QuantVLA: Scale-calibrated post-training quanti-
+zation for vision-language-action models. In IEEE/CVF Conference on
+Computer Vision and Pattern Recognition (CVPR), 2026.
+
+
+[23] Tony Z. Zhao, Vikash Kumar, Sergey Levine, and Chelsea Finn. Learn-
+ing fine-grained bimanual manipulation with low-cost hardware.
+In
+Robotics: Science and Systems (RSS), 2023.
+[24] Zihao Zheng et al.
+DyQ-VLA: Temporal-dynamic-aware quantiza-
+tion for embodied vision-language-action models.
+arXiv preprint
+arXiv:2603.07904, 2026.
+[25] Brianna Zitkovich et al. RT-2: Vision-language-action models transfer
+web knowledge to robotic control. In Conference on Robot Learning
+(CoRL), 2023.

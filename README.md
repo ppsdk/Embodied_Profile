@@ -1,16 +1,12 @@
 # Embodied Profile
 
-本研究面向单机器人的纯 VLA 推理体系结构与运行时协同优化。当前主线把 KV 写入布局、发布粒度、层组边界、串行或重叠关系和控制时槽纳入同一个配置选择问题，以 π0.5 为原型并检验向 π0 和 SmolVLA 的迁移。首轮使用同一 checkpoint，推理时 RTC 开启和关闭均纳入对照，Piper 用于验证首条新指令和观测新鲜度的闭环传导。
+本项目研究**本地 Robot-Use Agent（RUA）的推理运行时加速**。在同一台 Linux 主机上，hiAgent 管理回合和请求，vLLM 在本机 GPU 上运行冻结的 TurboRUA 4B RL，LIBERO 在 CPU 上模拟机器人。主指标从观测就绪计到动作可交给控制器，同时跟踪整回合耗时、成功率和失败原因。
 
-| 文档 | 内容 |
-|---|---|
-| [中英对照论文阅读页](docs/reader/index.html) | 主稿中英对照、章节导航与全文搜索。可直接阅读[推理与执行节拍](docs/reader/index.html#cadence)和[协同优化方法](docs/reader/index.html#kv-handoff)。 |
-| [论文主稿](docs/manuscript.docx) | 参考部署、逐请求节拍模型、流水与 KV 数据通路及图执行的协同设计、LIBERO 与 Piper 验证设计。 |
-| [文档一 VLA 部署推理系统梳理](docs/vla-deployment-reference.docx) | 完整参考部署链路、时序契约、动作缓存和 RTC 口径。Piper 为可选测量台架。 |
-| [研究计划与选题记录](docs/research-plan.md) | 具身推理计算问题、KV 交接接口、配置选择器、隐含假设、验证顺序与停止条件。 |
-| [VLA 推理过程分析](docs/vla-inference-process-analysis.md) | 观测、视觉编码、prefill、去噪、RTC 和动作接管。 |
-| [Piper 实测与补测协议](docs/piper-profile-analysis.md) | 叠纸盒实测分析、RTC 对照和 GPU 争用验证。 |
-| [VLA 推理加速与硬件文献整理](docs/vla-acceleration-literature.md) | VLA 推理加速、KV 复用、GPU 争用、控制时限与硬件背景资料。 |
-| [单机器人 VLA 运行时文献目录](docs/vla-runtime-paper-index.md) | 按机制整理的实时 VLA 推理、服务和软硬件协同工作。 |
+| 入口 | 内容 |
+| --- | --- |
+| [本地框架选型与研究计划](docs/research-plan.md) | hiAgent、TurboRUA、PEAR 的分工，长历史、推理解码和动作执行的协同优化 |
+| [Linux 单机运行说明](docs/cloud-run.md) | 在一台云服务器上自托管模型、运行仿真与首组对照 |
+| [研究文献](literature-local/README.md) | TurboRUA 原文、框架源码与相邻工作 |
+| [历史归档](archive/vla/README.md) | 原 VLA 主稿、双语阅读页、原型和 45 篇文献 |
 
-先在 π0.5 上完成逐请求 trace、四格布局—并行对照和延迟发布负控制，再冻结选择规则，在 π0、SmolVLA 上检验迁移，最后用 π0.5 在 LIBERO 和 Piper 验证观测、接管和首条新指令的时序。现有叠纸盒轮级统计用于真机验证设计。
+首个可执行入口是 `python -m rua_runtime.libero`。它运行一个 LIBERO 回合并输出逐轮 trace，支持完整历史与按 TurboRUA 规则压缩历史。真实 GPU 和闭环指标由云服务器实验产生。

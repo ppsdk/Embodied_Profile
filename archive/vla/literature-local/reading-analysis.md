@@ -262,3 +262,63 @@ RTC 在推理时向 flow 去噪注入旧块前缀引导，通过硬权重和软�
 | arXiv | real-time VLA、edge-cloud、asynchronous chunking、GPU profiling、streaming inference | 批量 API 限流。逐篇取得固定版本 PDF 并核对首页版本。 |
 
 IEEE FPGA 工作只核对到题名、刊物与 DOI，芯片数据流、实际时钟或带宽、FPGA 验证和控制实验均待原文复核。当前应优先完成原有真机设置的连续两块通路 trace，然后按上表选一条能改善实际发令的机制做单因素实验。
+
+## 2026-12-15 补充
+
+本轮补入 24 篇全文。重点覆盖单卡、batch 1、冻结 checkpoint 的流匹配 VLA 加速。表中页码为 PDF 物理页，均为定向核读位置。论文其余章节、附录和实现未全面复核，本文也未复现作者实验。正式出版记录与本地 PDF 版本分别见[文献目录](../docs/vla-runtime-paper-index.md)和[下载清单](manifest.json)。
+
+### 先读哪些
+
+1. **FlashRT-PAI → vla-hip → ICML XPUs。** 先建立强后端基线。FlashRT-PAI 分离了 PDL 单层与整次调用的收益。vla-hip 对照了小矩阵内核、图捕获和数值一致性。ICML XPUs 的 DP-Cache 与 V-AEFusion 是去噪复用及以旧条件启动的直接对照。[FlashRT-PAI pp. 5、7](pdfs/43-flashrt-pai.pdf#page=5) · [vla-hip pp. 3、7](pdfs/36-vla-hip.pdf#page=7) · [ICML XPUs §5](pdfs/03-vla-across-xpus.pdf)
+2. **ActionFlow → Multi-Client VLA → XInfer。** 依次读跨请求流水的数据移动、同卡共跑的测量和截止期预算。复用它们的测法，在你的实验中保留同一次观测内逐组发布的依赖、batch 1 和固定控制协议。[ActionFlow pp. 2–5](pdfs/29-actionflow-dac.pdf#page=2) · [Multi-Client VLA pp. 3–4](pdfs/22-multi-client-vla.pdf#page=3) · [XInfer pp. 4–6](pdfs/23-xinfer.pdf#page=4)
+3. **NeurIPS RTC → VLA-HIL → 异步 VLA 能耗研究。** 用 RTC 确定动作块接管的控制基线，用真实端侧设备与仿真联动的方案检验延迟传导，用真机能耗研究确定失败回合如何计入统计。[RTC §3](pdfs/12-rtc.pdf) · [VLA-HIL pp. 3–5](pdfs/37-vla-hil.pdf#page=3) · [异步 VLA 能耗研究 pp. 4–5](pdfs/39-async-vla-energy.pdf#page=4)
+
+### 已正式出版的直接参考与系统基础
+
+| 论文 | 核对位置和机制 | 对当前实现的用途 |
+| --- | --- | --- |
+| [28 高效 VLA 综述](pdfs/28-efficient-vla-survey.pdf) · TPAMI 2026 | pp. 6–7 的推理优化分类和技术地图。 | 组织相关工作，具体机制引用原始论文。 |
+| [29 ActionFlow](pdfs/29-actionflow-dac.pdf) · DAC 2026 | pp. 2–3、5，跨连续 OpenVLA 请求混合 AR prefill 与 decode 微请求，配套动态 KV gather 和 FPGA 路径。 | 把流水、访存与控制需求写成同一问题，分别计量本项目的单请求等待、实际搬运和缓存生命周期。 |
+| [30 VLA-Cache](pdfs/30-vla-cache.pdf) · NeurIPS 2025 | pp. 4–6、8，选择跨帧静态且非任务关键的视觉 token，按层调整复用。 | 给跨帧近似复用一个正式对照，单独记录动作误差及失效策略。 |
+| [31 FlashAttention](pdfs/31-flashattention.pdf) · NeurIPS 2022 | pp. 4–5，分块计算精确 attention，降低 HBM IO。 | 测物理字节、读写效率和中间缓冲，固定 attention kernel 做布局对照。 |
+| [32 PagedAttention](pdfs/32-pagedattention.pdf) · SOSP 2023 | pp. 5–6，逻辑块通过块表映射到物理块。 | 为缓冲版本、存储布局与生命周期建模，单独测批量为 1 时的索引开销。 |
+| [33 DistServe](pdfs/33-distserve.pdf) · OSDI 2024 | pp. 5–6，测 prefill 与 decode 的相互减速，分设备配置服务阶段。 | 用隔离和共跑计时校准双向干扰，将部署指标换成候选就绪与发令漏期。 |
+| [34 Sarathi-Serve](pdfs/34-sarathi-serve.pdf) · OSDI 2024 | pp. 4、6，分块 prefill 控制与 decode 混跑时的停顿。 | 对照固定组边界和逐组放行，分别量组粒度、事件密度及融合损失。 |
+| [35 Clockwork](pdfs/35-clockwork.pdf) · OSDI 2020 | pp. 5–6，利用操作时延与资源状态安排有截止期的执行。 | 参考代价表的校准方式，在留出工作负载验证时延预测和错过时槽的比例。 |
+| [45 TinyVLA](pdfs/45-tinyvla.pdf) · IEEE RA-L 2025 | pp. 3、7，小型 VLM 接扩散动作头，逐项讨论结构和推理速度。 | 作为轻量模型架构对照，评估时保持模型规模和 checkpoint 改动可辨识。 |
+
+已有的 [09 Realtime-VLA FLASH](pdfs/09-realtime-vla-flash.pdf) 和 [12 RTC](pdfs/12-rtc.pdf) 已补上 [NeurIPS 2026](https://openreview.net/forum?id=PI2H51gjoE) 和 [NeurIPS 2025](https://openreview.net/forum?id=UkR2zO5uww) 的正式接收记录。本地保留原归档的 arXiv 版本。[20 Beyond LLM Serving](pdfs/20-beyond-llm-serving.pdf) 已补 ASPLOS 2027 的 DOI，Crossref 标注会期出版日期在 2027 年 4 月。
+
+### 近期预印本与系统近邻
+
+| 论文 | 本轮定向核读 | 对实验设计的启发 |
+| --- | --- | --- |
+| [22 Multi-Client VLA](pdfs/22-multi-client-vla.pdf) · IEEE IISWC 2026 作者版 | pp. 3–4，同卡 streams、green contexts 和 DRAM 争用。 | 记录两侧减速与实际启动时间，检验 SM 划分后带宽竞争是否仍存在。 |
+| [23 XInfer](pdfs/23-xinfer.pdf) | pp. 4–6，ViT、prefill、Action 的截止期准入与干扰估计。 | 用受保护动作块的剩余时间定准入基线，实验粒度细化到同请求层组。 |
+| [24 Dubot](pdfs/24-dubot.pdf) | pp. 5–6，空间分区、块级共置和块内融合。 | 如需引入 MPC 压力，分别测控制与 VLA 的漏期。 |
+| [25 WAM-Cache](pdfs/25-wam-cache.pdf) | pp. 4–5，跨块稀疏刷新和陈旧度限制。 | 用于跨块近似复用的参考，冻结权重的单请求实验固定观测来源。 |
+| [26 RAVEL](pdfs/26-ravel.pdf) | v2 pp. 3–4，滚动去噪、快速观测通道和流式对齐训练。 | 作为闭环时延优化路线对照，分别计量观测刷新与模型计算。 |
+| [27 FluxVLA](pdfs/27-fluxvla.pdf) | v2 pp. 10–11，配置化策略及执行接口。 | 参考后端适配器和动作接口的拆分。 |
+| [36 vla-hip](pdfs/36-vla-hip.pdf) | v2 pp. 3、7，AMD APU 上的少行 GEMM、参考数值校验与消融。 | 做同后端强串行对照，分别测内核、图边界、资源忙闲和动作误差。 |
+| [37 VLA-HIL](pdfs/37-vla-hil.pdf) | pp. 3–5，Jetson Orin NX 运行 SmolVLA，仿真维护动作队列，测频率、时延和任务。 | 把服务端墙钟、控制时钟和实际使用的动作块纳入同一 trace。 |
+| [38 WM4VLA](pdfs/38-wm4vla.pdf) | v2 pp. 4、7，执行时刻的观测预测、蒸馏与编译消融。 | 对照时明确观测来源。4.18 s 到 31.3 ms 是世界模型图像预测路径，VLA 为独立阶段。 |
+| [39 异步 VLA 能耗研究](pdfs/39-async-vla-energy.pdf) | pp. 4–5，Jetson Thor／SO101 的配对实验。首次均完成的配对中平均能耗约低 20%，全样本总能耗比区间覆盖 1。 | 把超时、弃用块和额外请求计入测量。 |
+| [40 FlowPAC](pdfs/40-flowpac.pdf) | v2 pp. 3–6，视觉 token 剪枝和去噪 attention／FFN 残差复用。DATE 2027 接收状态来自作者说明。 | 作为 training-free 近似计算对照，在同一观测及求解步下检查动作误差。 |
+| [41 LongContextVLA](pdfs/41-longcontextvla.pdf) | pp. 5、10，跨轮复用视觉历史及恢复递归状态，含单卡缓存后时延测量。 | 参考持久缓存和临时状态的边界。用于上层 VLM 时，单独计量缓存命中和决策时延。 |
+| [42 FocalRoute](pdfs/42-focalroute.pdf) | pp. 4–5，跨视角 token 选择、聚合和联合训练。 | 讨论改变输入 token 数对前缀成本的影响，实验中固定 token 数来隔离布局与发布。 |
+| [43 FlashRT-PAI](pdfs/43-flashrt-pai.pdf) | v2 pp. 5、7，配对切换低层 PDL，在保持其他实现的条件下量单层与整次调用。 | 加入优化后端、一致的图切分与延迟发布负控制，核对可读边及真正发生的重叠。 |
+| [44 Fully On-Board](pdfs/44-fully-on-board.pdf) | pp. 4–5、7，Jetson 上的导航动作读出与行为检查，AR 消融采用另一个经 AR 训练的 checkpoint。 | 借鉴导出后的行为一致性验证。时延对照按模型与路径分别归档。 |
+
+### 对接当前代码
+
+| 要解决的问题 | 最小对照和输出 |
+| --- | --- |
+| 布局是否改变提前放行收益 | 固定组界、设备图和同一观测及噪声，测「全前缀放行／逐组放行 × 原生布局／消费端直写」。保留同后端最快整图，记录最终 KV 写入、可读、消费者启动、首轮结束及候选就绪。用逐请求配对差分量布局和放行的交互，同时报告各组 P95。 |
+| 共跑是否可取 | 记录隔离与共跑时的两侧 kernel 时长，检查发射等待及 SM、L2、DRAM 指标。插入依赖让相同路径等全前缀后放行，保留图边界和 kernel。若收益因竞争消失，使运行时能够选择串行。 |
+| GPU 收益有多少传到机器人 | 从同一请求记录采集、候选就绪、接管及首条新指令，报告错误或弃用的动作块、漏期、观测年龄和任务成功率。 |
+
+### 检索增量与全文缺口
+
+2026-12-15 使用外部 Chrome 的 Google Scholar 检索 `vision-language-action inference runtime GPU latency KV cache`，站内结果用于发现 TPAMI、VLA-Cache、ActionFlow 和 FlowPAC。OpenAlex 按 `vision language action inference acceleration GPU` 检索近一个月，并核对 Orion、IEEE FPGA 两条 DOI 的开放位置。Crossref 用题名和 DOI 核验 TPAMI、DAC、IISWC、ASPLOS、SOSP、EuroSys、RA-L 和 TCSI 的书目。NeurIPS 论文集与 OpenReview 用于确认正式条目，USENIX OSDI 和 PMLR 用于核对正式来源。arXiv 结合 12 月日期窗口、VLA 标题与 inference／acceleration 关键词检索，并核对入库稿的固定版本。
+
+IEEE Xplore 和 ACM Digital Library 的站内查询分别返回 HTTP 418 和 403。对应出版身份以 Crossref、官方记录或作者版本补核，站内索引覆盖仍有缺口。Orion 已核对作者实现及 EuroSys DOI，IEEE FPGA 论文已核对 TCSI DOI。本轮未取得两篇的完整公开 PDF，它们保留在文献目录的全文待补区，未用于方法级的结论。

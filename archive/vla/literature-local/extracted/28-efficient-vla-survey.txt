@@ -1,0 +1,3437 @@
+JOURNAL OF LATEX CLASS FILES, VOL. 14, NO. 8, AUGUST 2021
+1
+A Survey on Efficient Vision-Language-Action
+Models
+Zhaoshu Yu, Bo Wang, Pengpeng Zeng, Haonan Zhang, Ji Zhang, Zheng Wang,
+Lianli Gao, Jingkuan Song, Nicu Sebe, and Heng Tao Shen, IEEE Fellow
+Abstract—Vision-Language-Action models (VLAs) represent a significant frontier in embodied intelligence, aiming to bridge digital
+knowledge with physical-world interaction. Despite their remarkable performance, foundational VLAs are hindered by the prohibitive
+computational and data demands inherent to their large-scale architectures. To this end, recent studies improve VLA efficiency from
+different views, e.g., real-time inference, training computation, and scalable data collection. However, these efforts are mostly studied
+separately. A unified view is still missing for understanding how efficiency should be optimized across the full VLA lifecycle. To bridge
+this gap, this survey presents the first comprehensive review of Efficient Vision-Language-Action models (Efficient VLAs) across the
+entire model-training-data pipeline. Specifically, we introduce a unified taxonomy to systematically organize the disparate efforts in this
+domain, categorizing current techniques into three core pillars: (1) Efficient Model Design, focusing on efficient architectures and model
+compression; (2) Efficient Training, which reduces computational burdens during model learning; and (3) Efficient Data Collection,
+which addresses the bottlenecks in acquiring and utilizing robotic data. Through a critical review of state-of-the-art methods within this
+framework, this survey provides an organized reference for the community and summarizes representative applications, delineates key
+challenges, and charts a roadmap for future research. We maintain a continuously updated project page to track our latest developments:
+https://evla-survey.github.io/.
+Index Terms—Vision-Language-Action Models, Efficient VLAs, Embodied AI, Robotic Manipulation
+✦
+1
+INTRODUCTION
+V
+ISION-LANGUAGE-ACTION Models (VLAs) [1], [2], [3],
+[4] signify a breakthrough in the evolution of artificial
+intelligence, endowing interactive physical entities with the
+capacity for perception and decision-making. These models
+ground the semantic reasoning of Large Language Models
+(LLMs) and the cross-modal perception of Vision-Language
+Models (VLMs) into action spaces and show strong dexterity
+and generalization in complex environments. The potential
+of this paradigm is already manifest across diverse high-
+stakes domains, ranging from the real-time interaction in au-
+tonomous driving [5], [6] and industrial manufacturing [7]
+to the high-precision requirements of medical robotics [8]
+and laboratory automation [9].
+Recent VLA research is organized around three tech-
+nical axes: architecture design, training procedures, and
+data curation. Architectural research focuses on coupling
+multimodal backbones [10], [11] with diverse action de-
+coders to facilitate end-to-end mapping from perception
+to execution, spanning autoregressive policies [1] for se-
+This study is supported by grant from the Fundamental and Interdisciplinary
+Disciplines Breakthrough Plan of the Ministry of Education of China (Grant
+No. JYB2025XDXM116).
+•
+Zhaoshu Yu, Bo Wang, Pengpeng Zeng, Haonan Zhang, Zheng Wang,
+and Heng Tao Shen are with the School of Computer Science and
+Technology, Tongji University, China.
+•
+Ji Zhang is with the School of Computing and Artificial Intelligence,
+Southwest Jiaotong University, China.
+•
+Lianli Gao is with the School of Computer Science and Engineering,
+University of Electronic Science and Technology of China, China.
+•
+Jingkuan Song is with the School of Computer Science and Technology,
+Tongji University, China, and Shanghai Innovation Institute, China.
+•
+Nicu Sebe is with the Department of Information Engineering and
+Computer Science, University of Trento, Italy.
+•
+Corresponding author: Pengpeng Zeng. (is.pengpengzeng@gmail.com)
+Problems of
+Foundational VLAs
+Edge Device
+Implementation
+Efficient VLA Design
+Different Methods for different trade-offs 
+Efficient Model Design
+Efficient Training
+Efficient Data Collection
+Inefficient 
+Data Collection
+Excessive 
+Computational Cost
+Real-Time
+Incompatibility
+Challenges
+◆Model Size vs. Performance
+◆Accuracy vs. Latency
+◆……
+◆Pretraining vs. Generalization
+◆Data Efficiency vs. Adaptation
+◆……
+◆Data Scale vs. Quality
+◆Collection Cost vs. Coverage
+◆……
+Low Latency
+Rapid Adaptation
+High Reliability
+Fig. 1: The transition from foundational VLAs to efficient
+VLAs. Foundational VLAs are bottlenecked by real-time in-
+compatibility, excessive computational costs, and inefficient
+data collection. To enable deployment on edge devices, Effi-
+cient VLAs navigate a design space characterized by diverse
+trade-offs across three core pillars. By strategically balancing
+these competing objectives, different methods achieve low
+latency, rapid adaptation, and high reliability across diverse
+edge device implementations.
+quential prediction to diffusion-based generators [2] for
+trajectory synthesis. Training methodologies have evolved
+toward large-scale cross-embodiment pre-training on het-
+erogeneous datasets [12], progressively integrating rein-
+forcement learning [13] and supervised fine-tuning [14] to
+improve downstream adaptation. Meanwhile, data-centric
+strategies prioritize high-fidelity trajectories through expert
+demonstrations [15], realistic simulation [16], and generative
+augmentation [17] to improve transfer across diverse tasks.
+These multi-dimensional advancements constitute a cohe-
+sive research ecosystem that continually pushes the frontiers
+arXiv:2510.24795v3  [cs.CV]  28 Sep 2026
+
+
+JOURNAL OF LATEX CLASS FILES, VOL. 14, NO. 8, AUGUST 2021
+2
+Efficient Training §4
+Applications
+§6
+Intelligent Vehicles and Autonomous Driving §6.1
+Mobile Manipulation and Smart Home §6.2
+Industrial Manufacturing and Logistics §6.3
+Human-Robot Collaboration in Medical Assistance §6.4
+Efficient Pre-training §4.1
+Efficient Post-training §4.2
+Efficient Model Design §3
+Efficient Data Collection §5
+Data 
+Augmentation 
+§5.5
+Human-in-the-Loop 
+Data Collection §5.1
+Simulation Data 
+Collection §5.2
+Internet-Scale and 
+Cross-Domain Data 
+Utilization §5.3
+Self-Exploration 
+Data Collection §5.4
+Data-Efficient 
+Pre-training §4.1.1
+Efficient Action 
+Representation §4.1.2
+Other Pre-training Strategies §4.1.3
+Supervised Fine-tuning 
+§4.2.1
+Offline-RL
+Efficient Architectures §3.1
+Model Compression §3.2
+Efficient Attention §3.1.1
+Transformer Alternatives §3.1.2
+Efficient Action Decoding §3.1.3
+Lightweight Components §3.1.4
+Mixture-of-Experts §3.1.5
+Hierarchical Systems §3.1.6
+Vision-Language-Action Models §2
+Cloud-Based
+Edge-Based
+Acceleration
+More Compact
+Model
+Data
+Train
+Model
+LoRA
+Other Methods
+RL-Based Methods 
+§4.2.2
+Online-RL
+Towards efficient development and deployment
+Layer Pruning §3.2.1
+Quantization §3.2.2
+Token Optimization §3.2.3
+Fig. 2: The organization of our survey. We systematically categorize efficient VLAs into three core pillars: (1) Efficient
+Model Design, encompassing efficient architectures and model compression techniques, (2) Efficient Training, covering
+efficient pre-training and post-training strategies, and (3) Efficient Data Collection, including efficient data collection and
+augmentation methods. The framework also reviews VLA foundations and key applications.
+of autonomous agency in the physical world.
+Although these models show strong generalist behav-
+ior, foundational VLAs inherit large computational and
+data footprints from scaling-centric LLM and VLM back-
+bones, which often conflict with latency and power bud-
+gets on physical platforms. This mismatch complicates real-
+time edge deployment on robotic manipulators and mobile
+agents, and appears through three bottlenecks: (1) Real-
+Time Incompatibility: current VLAs suffer from high in-
+ference latency and insufficient control frequency [1], mak-
+ing them incompatible with the sub-second control cycles
+required for responsive and adaptive robotic manipulation;
+(2) Excessive Computational Cost: the pre-training require-
+ments are prohibitively large, as exemplified by Open-
+VLA [1] consuming 21,500 A100-GPU hours on a 64-GPU
+cluster, posing significant barriers to reproducibility and
+scalability; and (3) Inefficient Data Collection: The reliance
+on large-scale datasets, with examples like π0 [2] requiring
+over 10,000 hours of robotic trajectories, results in a time-
+consuming and labor-intensive data collection pipeline that
+severely limits the applicability of such approaches.
+To address these challenges, we introduce the Efficient
+VLA paradigm. An efficient VLA is not merely a compact
+model, but a resource-aware embodied system jointly opti-
+mized across model design, training, and data collection. It
+aims to reduce resource cost and inference latency while
+preserving real-world embodied capability. As illustrated
+in Fig. 1, rather than isolated optimizations, these de-
+signs [14], [18], [19], [20], [21], [22] navigate a co-dependent
+space of trade-offs across the three pillars. By forming a
+synergistic, closed-loop ecosystem, they narrow the gap
+between heavyweight foundations and edge deployment,
+targeting high-frequency control under constrained robotic
+platforms.
+The overarching goal of this survey is to provide a com-
+prehensive view of the technological advances in efficient
+VLAs. As illustrated in Fig. 2, we organize the literature in
+a taxonomy comprising three main categories: (1) Efficient
+Model Design: encompassing innovative strategies to op-
+timize the architectural and inference efficiency of VLAs.
+This includes Efficient Architectures, which offers innovative
+structural optimizations alongside scalable frameworks, and
+Model Compression, which involves techniques to compress
+model parameters and refine token handling. (2) Efficient
+Training: incorporating advanced approaches to reduce the
+computational and data burdens during VLAs training,
+containing Efficient Pre-training/Post-training. The former im-
+proves efficiency through optimized data and action model-
+ing, while the latter enhances adaptability and performance
+via customized learning strategies, e.g., supervised fine-
+tuning and reinforcement learning. (3) Efficient Data Col-
+lection: focusing on cutting-edge methods to improve data
+collection and enrichment for VLAs development, using
+interactive, simulated, reusable, and self-driven strategies
+to make dataset acquisition more scalable and efficient.
+Through this exploration, we provide a comprehensive un-
+derstanding of the current state of efficient VLAs, thereby
+highlighting key challenges and advancements in embodied
+intelligence and robotic learning.
+While existing literature provides extensive reviews
+of the general VLA landscape, ranging from architec-
+tural overviews [23], [24], [25] and VLM-driven advance-
+ments [26] to specific mechanisms such as action tokeniza-
+tion [27] and motor learning [28], these surveys primarily
+focus on conventional, performance-oriented paradigms. To
+address their fragmented treatment of efficiency and the
+
+
+JOURNAL OF LATEX CLASS FILES, VOL. 14, NO. 8, AUGUST 2021
+3
+lack of a unified taxonomy, this paper presents the first
+systematic review of efficient VLAs, synthesizing model
+design, training, and data collection strategies to advance
+scalable embodied AI. Through this comprehensive synthe-
+sis, we bridge the gap between theoretical development and
+real-world deployment in resource-constrained scenarios.
+Accompanied by a dedicated GitHub repository, this survey
+is designed to serve as both a valuable reference for navi-
+gating the literature and a foundation for inspiring future
+innovations.
+The primary contributions of this survey are summa-
+rized as follows:
+•
+Pioneering Survey: To the best of our knowledge,
+this work presents the first comprehensive survey
+specifically dedicated to the realm of efficient VLAs
+that covers the entire “model-training-data” process.
+It fills a critical gap in the literature and aims to
+establish an organized reference for the research
+community.
+•
+Novel Taxonomy: We introduce a novel and system-
+atically structured taxonomy that organizes the core
+technical landscape for building efficient VLAs into
+three interconnected pillars: Efficient Model Design,
+Efficient Training, and Efficient Data Collection.
+•
+Future Roadmap: We critically distill the key chal-
+lenges and current limitations plaguing the field,
+thereby outlining promising and forward-looking re-
+search directions to inspire and guide future endeav-
+ors in scalable embodied intelligence.
+The remaining sections of this survey are organized as
+illustrated in Fig. 2. We begin in Sec. 2 by introducing the
+foundational concepts of VLAs, delineating the computa-
+tional challenges that necessitate the pursuit of efficiency.
+Sec. 3 delves into efficient model design, systematically cat-
+egorizing techniques that span efficient architectural inno-
+vations and model compression. Sec. 4 investigates efficient
+training paradigms, encompassing strategies to reduce the
+computational overhead and dataset demands during both
+pre-training and post-training stages. Sec. 5 examines the
+crucial role of efficient data collection, exploring methodolo-
+gies for scalable data collection and effective augmentation
+to maximize data utility. We then survey key applications in
+Sec. 6 where efficient VLAs have demonstrated significant
+potential, highlighting their practical utility in real-world
+scenarios. Finally, Sec. 7 summarizes the survey.
+2
+VISION-LANGUAGE-ACTION MODELS
+In this section, we first review the basic VLA pipeline
+and identify the key efficiency bottlenecks behind resource-
+aware VLA design. We then present the taxonomy principle
+and highlight the unique positioning of this survey as the
+first systematic review of efficient VLAs in embodied AI.
+2.1
+An Overview of VLAs
+2.1.1
+Foundational Pipeline
+As depicted in Fig. 3, VLAs’ foundational pipeline divides
+multimodal inference into three synergistic modules: a vi-
+sion encoder that processes scene images into patch em-
+beddings, a LLM backbone augmented for vision-language
+Text
+Tokenizer
+Vision
+Encoder
+put the black 
+bowl in ……
+Image Tokens
+Text Tokens
+LLM Backbone
+Action Decoder
+Robot Actions
+Generative
+Auto-Regressive
+Real-time Control
+Environment
+Fig. 3: An overview of VLAs. VLAs integrate vision en-
+coders to extract visual features, LLM backbones to fuse
+multimodal inputs, and action decoders (autoregressive or
+generative) to produce robotic control signals, enabling end-
+to-end vision-language-action reasoning for embodied ma-
+nipulation tasks.
+fusion that orchestrates high-level reasoning, and an action
+decoder that yields precise control trajectories. Pre-trained
+components allow these pipelines to inherit visual-language
+priors before adaptation to embodied action generation.
+Vision Encoder. At the ingress, the vision encoder Eimg(·)
+ingests RGB observations and extracts their hierarchical
+features. Prevailing choices include vision transformers like
+ViT [29], SigLIP [30], DINOv2 [31], and CLIP [32], whose
+contrastive or self-supervised pre-training on vast corpora
+imparts zero-shot versatility. Abstractly, this module maps
+raw imagery to semantic tokens:
+v = Eimg(I; θimg),
+(1)
+where I ∈RH×W ×3 denotes the input images, v ∈RNv×Dv
+represents the vision tokens, and θimg indicates the encoder
+parameters.
+LLM Backbone. After a projector P(·) that ensures seamless
+alignment and mitigates modality gaps, the multimodal se-
+quence then feeds into the LLM backbone LLM(·)—the cen-
+ter for semantic reasoning. Spanning Qwen [33], PaLM [34],
+Gemma [35], Llama [36], and Mamba [37], pre-trained LLMs
+process the fused embeddings for task planning, which can
+be formulated as follows:
+h = LLM(P(v, l); θLLM),
+(2)
+where l ∈RNl×Dl is language tokens, h ∈RNh×D denotes
+the hidden states and θLLM represents the LLM parameters.
+Action Decoder. Culminating the flow, the action decoder
+transmutes latents into robot-ready outputs, such as end-
+effector poses and gripper commands. Common instanti-
+ations include diffusion/flow matching [38], [39], [40] for
+stochastic refinement of trajectories and autoregressive de-
+coding for sequential action prediction. They all generate
+action sequences conditioned on reasoning:
+a1:T = Dact(h; θact),
+(3)
+where a1:T ∈RT ×Da denotes the action chunk over T
+timesteps and θact indicates the decoder parameters.
+Overall, this tripartite architecture couples percep-
+tion, language-conditioned reasoning, and action prediction
+within an end-to-end policy pipeline.
+2.1.2
+Training Recipes
+Following the practice of LLMs and VLMs, VLAs are typi-
+cally trained in two stages: pre-training and post-training. In
+
+
+JOURNAL OF LATEX CLASS FILES, VOL. 14, NO. 8, AUGUST 2021
+4
+TimeLine
+Foundational VLAs
+Efficient VLAs
+-2023
+SARA-RT
+RT-2
+GR-1
+PaLM-E
+RT-H
+OpenVLA
+GR-2
+CogACT
+2024
+RoboMamba
+TinyVLA
+RoboDual
+LAPA
+DP-VLA
+DeeR-VLA
+QAIL
+MiniVLA
+GR00T N1
+𝝅𝝅𝟎𝟎.5
+Hi Robot
+GraspVLA
+GR-3
+SmolVLA
+BitVLA
+EfficientVLA
+SP-VLA
+CEED-VLA
+DynamicVLA 
+DySL-VLA
+RL Token
+FAST
+VLA-Cache
+PD-VLA
+OpenVLA-OFT
+MoLe-VLA
+NORA
+FlashVLA
+Spec-VLA
+LightDP
+CO-RFT
+FLOWER
+SpecPrune-VLA
+VLA-Adapter
+SimpleVLA-RL
+2025
+RDT2
+WALL-OSS
+2026-
+QVLA
+DySta
+QuantVLA
+UniFS
+Reflex
+Lingbot-VLA
+Qwen-VLA
+LoRA-SP
+TwinVLA
+Evo-1
+𝝅𝝅𝟎𝟎.𝟔𝟔
+∗
+𝝅𝝅𝟎𝟎.7
+𝝅𝝅𝟎𝟎
+HiFi-UMI
+RDT-1B
+3D-VLA
+Xiaomi-Robotics-1 
+LLaRA
+CLIP-RT
+DiVLA
+HiRT
+Fig. 4: Timeline of foundational and efficient VLAs. This timeline charts the progression toward resource-conscious
+embodied intelligence. Inclusion in the “Efficient VLA” trajectory strictly requires explicit contributions addressing
+foundational bottlenecks via at least one of our core taxonomy pillars: mitigating computational footprint and inference
+latency (Efficient Model Design), minimizing adaptation overhead (Efficient Training), or reducing data acquisition costs
+(Efficient Data Collection).
+this survey, we distinguish these stages by their functions,
+since they are often mixed in existing literature. We define
+Pre-training as the stage that gives a VLM the basic capacity
+to act. It moves a general-purpose vision-language model
+into the embodied domain by aligning visual-language un-
+derstanding with robot-executable actions. Post-training, in
+contrast, starts from this generalist policy and adapts it
+to specific tasks, environments, or resource budgets. For
+instance, RT-2 [3] integrates web-scale vision-language data
+with robotic trajectories, while OpenVLA [1] and π0 [2]
+leverage the massive Open X-Embodiment dataset [41] to
+establish generalized behavioral priors, which are subse-
+quently specialized through task-specific post-training to
+align these foundations with environmental constraints for
+manipulative dexterity.
+Beyond these data-intensive pre-training paradigms, cer-
+tain emerging works explore data-efficient [42], [43] adapta-
+tion or parameter-efficient fine-tuning [44], [45] to swiftly
+bridge the gap between frozen VLM backbones and robotic
+agency. Consequently, this survey encompasses a diverse
+methodological spectrum within the pre-training stage in
+Sec. 4.1, including techniques traditionally regarded as
+“post-training” in other domains [46], [47], [48], [49], [50],
+[51]. The key distinction is not the method itself, but its
+objective: if the goal is to create the first version of the action-
+capable model from a VLM, we classify it as pre-training. This
+approach offers a more fundamental and logically consis-
+tent framework that aligns with the practical development
+lifecycle of VLAs.
+2.1.3
+Data Collection Paradigms
+VLA data mainly comes from two sources: real-world data
+and simulation data. Real-world data is collected on phys-
+ical robots through teleoperation. Representative datasets
+such as Open X-Embodiment [41], BridgeData V2 [52],
+and DROID [53] further standardize heterogeneous embodi-
+ments, tasks, and camera setups. In parallel, simulation data
+is generated in virtual environments by instantiating tasks,
+objects, and robot embodiments in physics engines. Bench-
+marks such as RLBench [54], RoboCasa [55], RoboGen [56],
+and LIBERO [57] are simulation data. Together, these two
+TABLE 1: Efficiency-related
+metrics
+of
+representative
+VLAs.
+The
+table
+reports
+the
+number
+of
+parameters
+(Params.), inference latency (I.L.), operating frequency
+(Freq.), and accelerator (Accelerator) of representative VLAs
+to contextualize cross-paper efficiency comparisons. “↓” in-
+dicates that lower values are better, and “↑” indicates that
+higher values are better. “/” denotes that the model can
+operate at two different frequencies.
+Models
+Params.(↓)
+I.L.(ms) (↓)
+Freq.(Hz) (↑)
+Accelerator
+RT-2-PaLI-X [3]
+55B
+330-1000
+1-3
+Multi-TPU cloud
+RT-2-PaLI-X [3]
+5B
+200
+5
+Multi-TPU cloud
+OpenVLA [1]
+7B
+166
+6
+RTX 4090
+π0 [2]
+3.3B
+73
+20/50
+RTX 4090
+Hi Robot [58]
+3B
+73
+10/50
+1–2 RTX 4090
+GR00T N1 [12]
+2.2B
+63.9
+-
+L40 GPU
+sources constitute the basic training substrate for modern
+VLAs.
+2.2
+The Need for Efficient VLAs
+Despite the formidable capabilities demonstrated by VLA
+foundational models, their adoption beyond research pro-
+totypes faces significant barriers due to profound ineffi-
+ciencies. These challenges stem from the "triple-bottleneck"
+across the model-training-data lifecycle.
+Architectural Incompatibility. From an architectural per-
+spective, the primary impediment resides in the massive
+computational footprint of transformer-based VLM back-
+bones. Characterized by billions of parameters [10], [11],
+[59], [60], these models incur prohibitive inference latency,
+resulting in control frequencies that fail to meet the stringent
+real-time requirements of dynamic robotic actuation, as
+evidenced in Tab. 1. This inefficiency is further amplified
+by visual signals [61], [62], which produce dense token
+sequences that must be processed through deep layers.
+Training Overhead. The current training paradigm is bur-
+dened by the exorbitant computational budgets and en-
+ergy consumption required for large-scale pre-training. Re-
+cent works [63], [64] illustrate that foundational VLA pre-
+training is becoming a thousand-GPU-hours effort, requir-
+ing large accelerator clusters, distributed optimization, and
+
+
+JOURNAL OF LATEX CLASS FILES, VOL. 14, NO. 8, AUGUST 2021
+5
+TABLE 2: Glossary of VLA efficiency metrics. Standardized
+definitions of core efficiency dimensions across the model-
+training-data lifecycle.
+Terms
+Definition
+Inference Latency
+End-to-end time from input query to model output.
+Control Frequency
+The frequency at which a controller outputs control
+commands or action signals, typically measured in Hz.
+Memory Footprint
+Runtime or storage memory required by parameters,
+activations, and cached states.
+Training Compute
+Total computation consumed during training,
+typically measured by FLOPs or GPU-hours.
+Data Efficiency
+The data requirement for achieving target
+performance level; greater data efficiency corresponds
+to lower data requirements for comparable
+performance.
+Deployment
+Efficiency
+Practical efficiency under real deployment constraints,
+including latency, memory, and energy.
+high-throughput infrastructure. Achieving robust general-
+ization across heterogeneous embodiments demands mas-
+sive compute resources, creating a significant barrier to
+entry.
+Data Scarcity. VLA performance is strongly constrained by
+the quality and diversity of embodied datasets. Whether
+through labor-intensive real-world demonstrations [41],
+[52], [65] or expert-intensive simulation design [56], [66],
+curating diverse datasets remains time-consuming and dif-
+ficult to scale, which slows embodied-policy scaling relative
+to data-rich vision-language domains.
+These profound inefficiencies collectively culminate in a
+critical deployment bottleneck for applications, particularly
+in resource-constrained settings such as autonomous vehi-
+cles and affordable consumer robotics. Therefore, the pur-
+suit of efficiency is not merely an optional optimization but
+a fundamental prerequisite for unlocking the transformative
+potential of VLAs across the broader robotics landscape.
+Among the three, real-time inference is the most direct
+requirement for physical interaction. Training and data effi-
+ciency are less visible at deployment time, but they decide
+whether such systems can be built and scaled. Addressing
+this imperative, the field of Efficient VLAs has emerged.
+As illustrated in Fig. 4, the developmental trajectories of
+foundational VLAs and efficient VLAs are progressing in
+parallel. Notably, the timeline reveals a distinct acceleration
+in the emergence of efficient VLAs, particularly from late
+2024 onwards. This proliferation underscores a rapidly in-
+tensifying research focus on resource-efficient models, likely
+driven by the demands of real-world robotic deployment.
+Glossary of Efficiency Metrics. Tab. 2 outlines a compre-
+hensive glossary of VLA efficiency terms in this survey,
+grounding theoretical computational metrics into opera-
+tional physical constraints within the embodied lifecycle.
+2.3
+Taxonomy Principle
+As discussed above, current VLAs are constrained by a
+"triple-bottleneck" across the model-training-data lifecycle.
+Accordingly, this survey reviews the efficiency of VLAs
+through the lens of three foundational pillars: model archi-
+tecture, training paradigm, and data acquisition. It should
+be emphasized that these pillars do not represent isolated
+dimensions. Instead, they are closely connected and jointly
+define the efficiency landscape of VLAs:
+TABLE 3: Comparison of related VLA surveys. Prior works
+predominantly focus on general taxonomies or specific
+mechanisms, leaving a noticeable gap in systematic effi-
+ciency analysis.
+Survey
+Year
+Main Topic
+Limitations
+Ma et al. [23]
+2024
+General VLA taxonomy for
+embodied AI
+Efficient VLAs scarcely
+discussed
+Shao et al. [26]
+2025
+Large VLM-driven robotic
+manipulation VLAs
+Only a few efficient
+fine-tuning methods
+mentioned
+Xiang et al. [28]
+2025
+Human motor learning
+inspired VLA post-training
+No efficient solution listed
+Zhong et al. [27]
+2025
+Action tokenization
+methods in VLAs
+Efficiency limited to
+tokenization dimension
+Din et al. [24]
+2025
+Robotic manipulation
+oriented VLA review
+Rarely discuss efficient
+solutions
+Zhang et al. [25]
+2025
+Pure end-to-end VLA
+architectures
+Only discuss part of
+efficient inference
+(1) Model ↔Training: Efficient architectures (e.g., Mamba
+backbones [19], [37] or MoE [67]) can reduce per-token
+or activated computation, lowering training and inference
+cost. Conversely, efficient training strategies (like PEFT [1],
+[14], [50]) allow massive foundational models to be adapted
+without retraining the entire parameter set.
+(2) Training ↔Data: Data-efficient pre-training focuses on
+maximizing the information gain per trajectory, reducing
+the total volume of data required [43]. In parallel, effi-
+cient data collection (e.g., simulation synthesis) provides
+the high-throughput fuel necessary for large-scale training
+regimes [56], [66].
+(3) Data ↔Model: Compact model designs often re-
+quire higher-quality, task-specific data to maintain perfor-
+mance [1], whereas scalable data pipelines enable models
+to tolerate architectural sparsity through robust exposure to
+diverse scenarios [41], [53], [56].
+This tripartite synergy binds model, training, and data
+into a co-dependent ecosystem. Based on this foundation,
+we provide an in-depth survey of these three pillars in
+Sec. 3-5, examining how they jointly shape the efficiency
+and practicality of VLAs.
+2.4
+Relevant Surveys
+The rapid growth of VLA research has made it a central
+paradigm in embodied AI. Several recent surveys have re-
+viewed this field from different perspectives [23], [24], [25],
+[26], [27], [28]. As summarized in Tab. 3, existing surveys
+mostly present VLAs from a general or capability-centric
+perspective. For instance, Ma et al. [23] provide a holistic
+overview of VLAs in embodied AI, spanning low-level
+control, high-level task planning, and diverse datasets and
+benchmarks. Other surveys delve into specific paradigms:
+Shao et al. [26] elucidate VLA evolution through a VLM-
+centric lens, Xiang et al. [28] frame VLA post-training
+around human motor learning mechanisms, and Zhong et
+al. [27] isolate action tokenization as the architectural core,
+providing a systematic taxonomy of mainstream designs.
+Although [23] and [26] briefly touch upon works related to
+efficient VLAs in certain fields, none of them specifically
+address the efficiency problems from both model, training,
+and data view. To the best of our knowledge, this survey
+is the first to specifically focus on the VLA efficiency across
+the full lifecycle. We hope this survey will help establish
+
+
+JOURNAL OF LATEX CLASS FILES, VOL. 14, NO. 8, AUGUST 2021
+6
+Efficient Attention §3.1.1
+Transformer 
+Alternatives §3.1.2
+𝑂𝑛
+Transformer-Based
+Architecture
+Efficient Attention
+𝑂𝑛2
+Linear
+ Attention 
+Attention Block
+Attention Block
+Attention Block
+Mamba Block
+Mamba Block
+Mamba Block
+SSM (Mamba,…)
+Efficient 
+Action Decoding 
+§3.1.3
+Parallel Decoding
+Generative Decoding
+Autoregressive 
+Decoding
+Parallel
+Decoding
+Jacobi Decoding
+Classic Parallel Decoding
+Speculative Decoding
+Autoregressive Decoding
+Generative 
+Decoding
+Token-by-Token Generation
+Diffusion-Model Based
+Flow Matching
+Variational Auto-Encoder
+……
+Lightweight Components 
+§3.1.4
+Mixture-of-Experts
+§3.1.5
+Hierarchical Systems §3.1.6
+Large 
+Language
+Model
+Backbone
+(eg, Llama-7B)
+Small 
+Language
+Model
+Backbone
+(eg, Qwen2-0.5B)
+Gating Net.
+Expert 1
+Expert 2
+Expert 3
+Expert N
+Top-k
+Input
+Output
+System 2
+High-Level Policy
+(VLM)
+Instruction
+Observations
+Low-Level Prompt
+(eg, subtasks, 
+2D Path, ……)
+System 1
+Low-Level Policy
+(VLA/Action Head)
+Low Frequency
+High Frequency
+Asynchronous
+Action
+Fig. 5: Key strategies for Efficient Architectures (Sec. 3.1), including Efficient Attention, Transformer Alternatives, Efficient
+Action Decoding, Lightweight Components, Mixture-of-Experts, and Hierarchical Systems.
+efficiency as a central principle of VLA research, guiding
+the development of scalable and deployable embodied in-
+telligence.
+3
+EFFICIENT MODEL DESIGN
+This section studies efficient model design for VLAs under
+resource constraints. A central goal is to improve training
+and inference efficiency by reducing runtime latency, mem-
+ory usage, and computational overhead while preserving
+model capability. We organize this section into two com-
+plementary directions: (1) Efficient Architectures, which
+improve model structures through modular design, accel-
+erated execution, and sparse computation; and (2) Model
+Compression, which removes redundancy through prun-
+ing, quantization, and token optimization. Representative
+works on efficient model design are summarized in Tab. 4.
+3.1
+Efficient Architectures
+As illustrated in Fig. 5, this subsection reviews represen-
+tative methods, including efficient attention, transformer
+alternatives, parallel and generative decoding, lightweight
+components, mixture-of-experts, and hierarchical process-
+ing.
+3.1.1
+Efficient Attention
+Despite providing cross-modal synergy, the O(L2) complex-
+ity of attention mechanisms [68] hinders real-time, long-
+horizon robotic control. Recent innovations tackle this via
+structural linearization, strategic sparsification, and mem-
+ory optimization. SARA-RT [69] utilizes up-training to con-
+vert standard Transformers into linear-attention counter-
+parts while preserving model quality. Moving from archi-
+tecture to interaction, Long-VLA [70] reduces redundant at-
+tention via phase-aware masking, while dVLA [71] enables
+partial KV caching with prefix masking. To further allevi-
+ate inference bottlenecks, RetoVLA [72] repurposes register
+tokens for global context, while KV-Efficient VLA [73] lever-
+ages recurrent gating to compress historical KV caches into
+compact representations. Subsequently, BLURR [74] amor-
+tizes repeated attention computation through instruction-
+prefix KV caching and FlashAttention. More recently, Reflex
+[75] extends cache reuse to flow-matching VLAs by parti-
+tioning attention context into static, sliding, and dynamic
+regions, enabling O(1) incremental cache updates. Together,
+these methods enable scalable, low-latency VLA reasoning.
+3.1.2
+Transformer Alternatives
+To circumvent the quadratic bottlenecks of Transform-
+ers, State-Space Models (SSMs) like Mamba [37] have
+emerged as high-efficiency alternatives with linear scal-
+ing. RoboMamba [19] pioneers this transition by adopting
+a Mamba backbone for streamlined embodied reasoning,
+while FlowRAM [76] further integrates it with conditional
+flow matching to enhance manipulative precision. These
+structural pivots catalyze a shift toward leaner yet potent
+VLA foundations.
+3.1.3
+Efficient Action Decoding
+Standard autoregressive (AR) decoding in VLAs [1] treats
+actions as discrete tokens, which incurs O(N) latency and
+hinders real-time control. Efficiency is enhanced by either
+parallelizing the AR stream or replacing it with holistic
+generative decoders.
+Parallel Decoding. To mitigate AR bottlenecks, OpenVLA-
+OFT [14], EdgeVLA [91], and SemanticVLA [114] exploit
+bidirectional decoding for single-pass action chunk predic-
+tion. PD-VLA [77] and its early-exit refinement CEED-VLA
+[80] recast decoding as nonlinear fixed-point equations solv-
+able via parallel Jacobi iterations. Complementarily, Spec-
+VLA [83] accelerates speculative decoding via relaxed ac-
+ceptance, while SV-VLA [115] extends speculation to closed-
+loop verification with deviation-triggered replanning.
+Generative
+Decoding. Generative paradigms supplant
+token-by-token chains with trajectory synthesis. TinyVLA
+[45] and HybridVLA [78] integrate diffusion decoders for
+continuous actions, while FlowRAM [76], NinA [85], and
+FreqPolicy [79] leverage Flow Matching or Normalizing
+Flows to bypass iterative denoising for one-shot or few-
+step sampling. Further optimizations include MinD’s [81]
+world-model latents, AMS’s [84] computation reuse, and
+VQ-VLA’s [82] high-fidelity discretization. Finally, Discrete
+Diffusion VLA [86] unifies these by combining discrete-
+token interfaces with adaptive re-masking for efficient error
+correction.
+3.1.4
+Lightweight Components
+Lightweight components offer a direct path to efficient
+VLAs by balancing parametric parsimony with operational
+efficacy. RoboMamba [19] exemplifies this with a 3.7M-
+parameter MLP head for 6-DoF pose prediction. Scaling this
+
+
+JOURNAL OF LATEX CLASS FILES, VOL. 14, NO. 8, AUGUST 2021
+7
+TABLE 4: Representative works on Efficient Model Design. "Categories" markers denote subcategories in Sec. 3: (A)
+Efficient Attention, (B) Transformer Alternatives, (C) Efficient Action Decoding, (D) Lightweight Component, (E) Mixture-
+of-Experts, (F) Hierarchical Systems, (G) Layer Pruning, (H) Quantization, and (I) Token Optimization. For general
+methods, the smallest experimental parameter scale is reported, with unavailable data denoted by “−”.
+Method/Model
+Categories
+Architecture(V/L/A)
+Param. Scale
+Key Innovations in Efficient Model Design
+SARA-RT [69]
+(A)
+−/−/−
+~5B(PaLI-X)
+Quadratic-to-linear transformer up-training.
+Long-VLA [70]
+(A)
+ResNet-18/CLIP/Diffusion Model(DDIM)
+−
+Phase-aware input masking, long-horizon attention optimization.
+RetoVLA [72]
+(A)
+SigLIP/SmolLM2/Flow Matching Model
+−
+Discarded register token reuse for spatial reasoning.
+KV-Efficient VLA [73]
+(A) (I)
+DINOv2+SigLIP/LLaMA-2/−
+~7B
+RNN-gated chunked KV caching, selective context pruning.
+dVLA [71]
+(A)
+MAGViT-v2/MMaDA/FAST
+−
+Prefix attention masking, KV caching for diffusion speedup.
+RoboMamba [19]
+(B) (D)
+CLIP/Mamba/MLP
+~3.2B
+Linear-complexity Mamba reasoning, lightweight action decoding.
+FlowRAM [76]
+(B) (C)
+CLIP/Mamba/MLP
+−
+Region-aware Mamba fusion, flow matching.
+TinyVLA [45]
+(C) (D)
+ViT/Pythia/Diffusion Policy
+1.3B
+Compact VLM with a DP decoder for data-efficient adaptation.
+PD-VLA [77]
+(C)
+CLIP/Vicuna/−
+~7B
+Parallel fixed-point iteration for action chunking.
+OpenVLA-OFT [14]
+(C)
+DINOv2+SigLIP/LLaMA-2/MLP
+~7B
+Bidirectional attention for parallel continuous action decoding.
+HybridVLA [78]
+(C) (I)
+DINOv2+SigLIP/LLaMA-2/MLP
+~7B
+Diffusion-autoregression merger, pre-diffusion token KV caching.
+FreqPolicy [79]
+(C)
+ResNet-18+MLP/LLaMA-2/U-Net
+~7B
+Frequency consistency optimization for flow-based policies.
+CEED-VLA [80]
+(C)
+−/−/−
+~7B
+Consistency distillation, early-exit parallel Jacobi decoding.
+MinD [81]
+(C) (F)
+CLIP/−/DiT
+−
+Dual-system world models, asynchronous diffusion.
+VQ-VLA [82]
+(C)
+DINOv2+SigLIP/LLaMA-2/VQ Decoder(VQ-VAE)
+−
+Scaled quantized tokenizers for discrete action smoothing.
+Spec-VLA [83]
+(C)
+DINOv2+SigLIP/LLaMA-2/−
+~7B
+Relaxed speculative decoding, parallel token verification.
+AMS [84]
+(C) (I)
+−/−/−
+−
+OS-level management with two-phase hashing for action reuse.
+NinA [85]
+(C)
+−/−/−
+−
+Normalizing flows for continuous action decoding.
+Discrete Diffusion VLA [86]
+(C)
+DINOv2+SigLIP/LLaMA-2/−
+~7B
+Discrete diffusion embedding, unified action decoding.
+CLIP-RT [87]
+(D)
+CLIP-ViT/CLIP/−
+~1B
+Pre-trained CLIP adaptation, 7x parameter reduction.
+SVLR [88]
+(D)
+Mini-InternVL/Phi-3-mini/−
+−
+Modular small model integration, consumer GPU deployment.
+NORA [89]
+(D)
+Qwen-2.5-VL(VLM)/FAST+
+~3B
+Compact Qwen2.5-VL-3B backbone with FAST+ tokenization.
+SmolVLA [20]
+(D) (G) (I)
+SigLIP/SmolLM2/Flow Matching Transformer
+450M
+N = L/2 layer pruning, pixel-shuffle compression.
+SP-VLA [90]
+(D) (I)
+DINOv2+SigLIP/LLaMA-2/−
+−
+Action-aware scheduling and spatio-semantic token pruning.
+EdgeVLA [91]
+(D)
+DINOv2+SigLIP/Qwen2-0.5B/−
+~1B
+Non-autoregressive small language models for edge devices.
+MiniVLA [92]
+(D)
+DINOv2+SigLIP/Qwen2.5-0.5B/−
+~1B
+Small LLM integration, 7x parameter reduction.
+GeRM [93]
+(E)
+−/−/−
+−
+MoE integration for fast inference, higher capacity.
+FedVLA [94]
+(E)
+−/−/−
+−
+Dual-gating MoE, federated adaptive expert activation.
+TVVE [95]
+(E)
+−/−/−
+−
+MoE visual encoder, task-disentangled feature extraction.
+HiRT [44]
+(F)
+EfficientNet/InstructBLIP/MAP
+−
+Hierarchical transformers, low-to-high frequency policy guidance.
+RoboDual [96]
+(F)
+DINOv2+SigLIP/LLaMA-2/DiT
+~7B
+Generalist VLA, high frequency diffusion specialist.
+DP-VLA [97]
+(F)
+DINOv2+SigLIP/LLaMA-2/BC-Transformer
+−
+Dual-process framework, reasoning-executor co-design.
+HAMSTER [98]
+(F)
+SigLIP/Vicuna-13B-v1.5/3D-DA
+−
+High-level VLM 2D paths, low-level policy guidance.
+FiS [99]
+(F)
+DINOv2+SigLIP/LLaMA-2/−
+−
+Execution-in-reasoning parameter sharing with dual-system.
+MoLe-VLA [18]
+(G)
+DINOv2+SigLIP/LLaMA-2/DiT
+−
+Spatio-temporal routing, selective LLM layer skipping.
+EfficientVLA [22]
+(G) (I)
+DINOv2+SigLIP/LLaMA-2/DiT
+~5B
+Training-free layer pruning, task-relevant token compression.
+RLRC [100]
+(G) (H)
+−/−/−
+−
+Structured layer pruning, RL recovery, 4-bit quantization.
+FLOWER [101]
+(G)
+Florence-2 ViT/Florence-2 LLM/Flow Transformer
+950M
+Intermediate modality fusion, 50% LLM layer pruning.
+OpenVLA [1]
+(H)
+DINOv2+SigLIP/LLaMA-2/−
+~7B
+7B VLA quantization framework, zero success-rate degradation.
+QAIL [102]
+(H)
+−/−/−
+−
+Quantization-aware fine-tuning, low-bit error mitigation.
+FAST [21]
+(H) (I)
+−/−/−
+−
+DCT/BPE action tokenization for action sequences.
+SQIL [103]
+(H)
+−/−/−
+−
+Saliency-based loss weighting, quantization-aware training.
+BitVLA [104]
+(H)
+SigLIP-L/BitNet b1.58 2B4T/−
+~3B
+1-bit ternary quantization, vision encoder distillation alignment.
+SQAP-VLA [105]
+(H) (I)
+Prism-DinoSigLIP/Llama-2/DiT
+−
+Quantization-aware token pruning with quantizer enhancement.
+VLA-Cache [61]
+(I)
+−/−/−
+−
+Inter-frame change-aware token selection and KV-cache reuse.
+FlashVLA [106]
+(I)
+−/−/−
+−
+Visual token pruning via ICS, stability-based action reuse.
+Fast ECoT [107]
+(I)
+DINOv2+SigLIP/LLaMA-2/−
+−
+High-level reasoning token caching, ECoT cross-timestep reuse.
+CronusVLA [108]
+(I)
+DINOv2+SigLIP/LLaMA-2/DiT
+~7B
+FIFO-queued motion feature caching, multi-frame inference.
+VOTE [109]
+(I)
+DINOv2+SigLIP/LLaMA-2/MLP
+~7B
+Action chunk compression into single <ACT> tokens.
+CogVLA [110]
+(I)
+DINOv2+SigLIP/LLaMA-2/−
+~7B
+Instruction-driven token aggregation, FiLM routing, thresholds.
+SpecPrune-VLA [62]
+(I)
+−/−/−
+−
+Dynamic token pruning, global-local attention, velocity control.
+LightVLA [111]
+(I)
+DINOv2+SigLIP/LLaMA-2/MLP
+~7B
+Gumbel-Softmax differentiable token pruning.
+ADP [112]
+(I)
+DINOv2+SigLIP/LLaMA-2/MLP
+~7B
+Trajectory-gated, text-guided vision token pruning.
+Oat-VLA [113]
+(I)
+DINOv2+SigLIP/LLaMA-2/−
+~7B
+Gripper-guided object/agent-centric token compression.
+philosophy to the backbone, TinyVLA [45], EdgeVLA [91],
+and MiniVLA [92] leverage sub-2B SLMs, while NORA [89]
+adopts a compact 3B backbone and Evo-1 [116] preserves
+semantic alignment at 0.77B. DynamicVLA [117] further
+pairs a 0.4B VLA with convolutional vision encoding for
+dynamic manipulation.
+CLIP-RT [87] and DiVLA-2B [118] further show that 1–
+2B models can outperform 7B counterparts in throughput
+and task success. For edge deployment, SVLR [88] com-
+bines retraining-free lightweight modules, while LiteVLA
+[119] enables 4-bit CPU-only deployment on Raspberry Pi
+4. Finally, SP-VLA [90] introduces an action-aware sched-
+uler that dynamically alternates between heavy and light
+generators, achieving frequency-adaptive acceleration with
+negligible performance loss. Together, these designs reduce
+VLA size and inference cost for edge deployment.
+3.1.5
+Mixture-of-Experts
+Mixture-of-Experts (MoE) architectures decouple model ca-
+pacity from computational cost by routing tokens to spe-
+cialized subnetworks. GeRM [93] pioneers sparse MoE
+in quadruped reinforcement learning, demonstrating that
+selective activation scales multi-task expressiveness while
+maintaining inference thrift. Extending this paradigm, Fed-
+VLA [94] proposes Dual Gating MoE (DGMoE), utilizing
+bidirectional token selection to dynamically sparsify compu-
+tational graphs beyond standard top-K mechanisms. Sim-
+ilarly, TVVE [95] introduces Task-Aware MoE (TaskMoE)
+to conditionally engage experts based on linguistic-visual
+
+
+JOURNAL OF LATEX CLASS FILES, VOL. 14, NO. 8, AUGUST 2021
+8
+Layer Pruning §3.2.1
+Text
+Tokenizer
+Layer 1
+Layer 2
+Vision
+Encoder
+Token Optimization §3.2.3 (Token Compression)
+Token Optimization §3.2.3 (Token Pruning)
+Token Optimization §3.2.3 (Token Caching)
+put the black 
+bowl in …
+Image Tokens
+Text Tokens
+Large Language Model Backbone
+Layer N
+Layer 3
+Layer 4
+Layer N-1
+Action Decoder
+Text
+Tokenizer
+Vision
+Encoder
+LLM Backbone
+Action
+ Decoder
+Low-Precision Model (eg, 4bit)
+ෝ𝜔= 𝑟𝑜𝑢𝑛𝑑𝜔
+𝑠
+𝜔≈𝑠⋅ෝ𝜔
+Quantization 
+§3.2.2
+Text
+Tokenizer
+Vision
+Encoder
+LLM Backbone
+Action
+ Decoder
+High-Precision Model (eg, 16bit)
+Image Tokens
+Text Tokens
+Pixel Shuffle
+Aggregation Routing
+Object-Agent-Centric 
+Tokenization Scheme
+Image Tokens
+LLM Backbone
+Action Decoder
+Action Tokens
+Action Tokens
+DCT + BPE
+<ACT> Token
+Action Tokens
+Text Tokens
+Action Decoder
+Layer 1
+Image Tokens
+Token Filter
+Layer k
+Layer N
+Action Tokens
+Text Tokens
+Layer 1
+Image Tokens
+(1) Token Reuse/KV Reuse
+Timestep 𝒕
+Timestep 𝒕+ 𝟏
+Text Tokens
+Image Tokens
+LLM Backbone
+(2) Image 
+Patches Reuse
+Denoising Step 𝒕 
+(3) Feature(Attn/MLP/…) Reuse
+Step 𝒕+ 𝟏 
+Attention
+MLP
+Attention
+MLP
+(4) Reasoning Reuse
+Reasoning Step 𝒕 
+Step 𝒕+ 𝟏 
+Fig. 6: Key strategies for Model Compression (Sec. 3.2), including Layer Pruning, Quantization, and Token Optimization
+through compression, pruning, and caching.
+signals, enabling cross-task interference mitigation through
+semantic routing. Collectively, these frameworks catalyze
+modular, adaptive VLAs that harmonize expansive gener-
+alization with pragmatic deployment.
+3.1.6
+Hierarchical Systems
+Inspired by dual-process theories [120], [121], hierarchical
+VLAs bifurcate cognition into deliberate "System 2" rea-
+soning and intuitive "System 1" execution. This decoupling
+lets compute-intensive VLMs guide latency-sensitive con-
+trol asynchronously, reconciling semantic depth with real-
+time responsiveness.
+HiRT [44] and DP-VLA [97] establish low-frequency
+VLM guidance for high-frequency control, while SmolVLA
+[20] decouples inference from action execution. RoboDual
+[96] and HAMSTER [98] condition low-level policies on
+generalist outputs or 2D paths. FiS [99] partially shares
+parameters across systems, Fast ECoT [107] asynchronously
+decouples reasoning from action decoding, and MinD [81]
+couples low-frequency foresight with high-frequency diffu-
+sion control. Recent variants refine the temporal interface:
+DuoCore-FS [122] buffers slow-path latents for whole-body
+control, Yan et al. [123] caches semantics within existing
+VLAs, and UniFS [124] stratifies VLM layers by update
+frequency. Collectively, these hierarchical architectures scale
+cognitive depth without compromising operational alacrity.
+3.2
+Model Compression
+As illustrated in Fig. 6, this subsection systematically sur-
+veys pivotal techniques, from layer pruning and quan-
+tization to token optimization, elucidating their general
+schemes and how they benefit efficiency to cultivate robust,
+edge-compatible architectures.
+3.2.1
+Layer Pruning
+Layer pruning strategically removes or bypasses redundant
+layers to reduce model size and latency, exploiting the high
+interlayer similarity of large-scale VLMs [18], [22]. These
+methods span fixed structural pruning and adaptive layer
+skipping.
+Fixed schemes impose predetermined sparsity for effi-
+cient inference. SmolVLA [20] truncates the VLM at half
+depth, EfficientVLA [22] performs training-free importance-
+guided layer pruning, and RLRC [100] couples structured
+pruning with SFT/RL recovery. LightDP [125] learns SVD-
+initialized DiT block pruning with consistency distillation,
+while FLOWER [101] prunes architecture-specific VLM lay-
+ers via intermediate fusion.
+Adaptive schemes instead allocate depth online. DeeR-
+VLA [126] employs action-consistency-based early exits,
+while MoLe-VLA [18] dynamically routes layers via STAR.
+DySL-VLA [127] further retains informative layers statically
+while skipping incremental layers dynamically according to
+action importance.
+3.2.2
+Quantization
+Quantization discretizes weights and activations into low-
+bit representations, drastically curtailing memory footprints
+while preserving the fidelity of multimodal action synthe-
+sis. OpenVLA [1] shows that 4-bit PTQ can halve GPU
+memory with negligible performance loss. QAIL [102] in-
+troduces quantization-aware imitation learning, while SQIL
+[103] further emphasizes mission-critical states via saliency-
+weighted training. BitVLA [104] pushes VLAs to ternary
+1-bit precision with distillation-aware vision compression,
+while RLRC [100] applies 4-bit quantization after SFT/RL
+recovery.
+Beyond model weights, FAST [21] compresses actions
+through DCT/BPE tokenization, while SQAP-VLA [105] co-
+designs quantization and token pruning with Hadamard
+stabilization. More recently, QVLA [128] allocates channel-
+wise bits by action sensitivity, while QuantVLA [129] per-
+forms scale-calibrated PTQ across language and DiT action
+modules. Collectively, these advancements sculpt VLAs for
+resource-frugal, ubiquitous embodiment.
+3.2.3
+Token Optimization
+Token optimization strategically refines representational
+sequences in VLAs to mitigate the quadratic escalation
+of Transformer-based computations. By orchestrating com-
+pression, pruning, and caching, these paradigms curtail
+redundancy and expedite embodied reasoning on resource-
+constrained platforms.
+Token Compression. Token compression aggregates vo-
+luminous streams into succinct representations to bolster
+inference velocity. For visual inputs, SmolVLA [20] employs
+pixel shuffling to limit tokens per frame, while CogVLA
+
+
+JOURNAL OF LATEX CLASS FILES, VOL. 14, NO. 8, AUGUST 2021
+9
+[110], Oat-VLA [113], and Compressor-VLA [130] com-
+press task-relevant content via instruction-driven aggre-
+gation, object-agent-centric tokenization, and instruction-
+guided semantic-spatial compression, respectively. Action
+tokens are similarly condensed: FAST [21] combines DCT
+with BPE for action sequence compression, whereas VOTE
+[109] represents each action chunk with a single <ACT>
+token decoded by an action head.
+Token Pruning. Pruning excises redundant tokens based
+on saliency metrics to streamline computational demands.
+FlashVLA [106] and EfficientVLA [22] prune visual to-
+kens by information contribution and task-aware diversity,
+respectively, while SP-VLA [90] adds spatio-semantic im-
+portance. SpecPrune-VLA [62] exploits cross-step attention
+and action granularity; SQAP-VLA [105] stabilizes pruning
+under quantization; and LightVLA [111] learns differen-
+tiable selection via Gumbel-softmax. KV-Efficient VLA [73]
+recurrently gates compressed historical KV chunks, whereas
+ADP [112] adapts token retention to recent action dynamics.
+More recently, VLA-Pruner [131] jointly scores semantic and
+action relevance via prefill and temporally smoothed decode
+attention, while TEAM-VLA [132] combines current-frame
+foreground expansion with action-guided token merging.
+Token Caching. Token caching exploits temporal invari-
+ances to eliminate redundant computations across itera-
+tive steps. VLA-Cache [61] reuses static visual KV entries
+across frames, while HybridVLA [78] extends KV caching
+to diffusion-based action generation. FlashVLA [106] reuses
+stable actions, whereas Fast ECoT [107] caches high-level
+reasoning. Beyond KV reuse, EfficientVLA [22] caches inter-
+mediate diffusion features, while CronusVLA [108] reuses
+compact motion features across frames. AMS [84] gener-
+alizes reuse through a hardware-aware context pool span-
+ning KV states, diffusion latents, and action outputs. More
+recently, DySta [133] disentangles multi-level static and
+dynamic visual tokens and learns when to refresh static
+KV caches, enabling efficient long-horizon multi-frame in-
+ference.
+3.3
+Discussion
+3.3.1
+Innovations
+Current designs for efficient VLAs have shifted from
+a
+purely
+scaling-centric
+paradigm
+toward
+adaptive,
+lightweight architectures. Linear sequence alternatives, such
+as the Mamba backbone [19], [76], alleviate the quadratic
+computational bottleneck of traditional Transformer archi-
+tectures. Concurrently, parallel decoding strategies, such as
+bidirectional masked prediction [14], [91] and parallel Jacobi
+iteration [77], [80], together with generative trajectory pre-
+diction [45], [78], [79], reduce token-by-token autoregressive
+action decoding overhead. Furthermore, hierarchical system
+designs [44], [97] decouple high-level semantic planning
+from low-level real-time control, while dynamic token prun-
+ing [22], [90], compression [21], [110], and caching [61], [106]
+techniques reduce redundant computation with limited per-
+formance loss in reported settings.
+3.3.2
+Limitations, Challenges and Future Works
+A fundamental trade-off exists between structural sparsifi-
+cation and high-fidelity behavioral representations. Exten-
+sive model pruning and low-bit quantization can compro-
+mise latent planning depth [102], [126], degrading fine-
+grained manipulation precision in complex, long-horizon
+tasks. Furthermore, asynchronous hierarchical systems and
+parallel decoding frameworks often suffer from spatiotem-
+poral misalignment in dynamic environments [44], which
+induces control oscillations and jeopardizes hardware safety.
+To address these bottlenecks, future architectures must
+prioritize intrinsic adaptability by coupling algorithmic
+design with hardware deployment. Through hardware-
+software co-design and system-level optimization [84],
+models can be aligned with specific execution profiles, ef-
+fectively mitigating computational constraints across het-
+erogeneous edge devices. Ultimately, this co-optimization
+paradigm enables scalable deployment from consumer de-
+vices to industrial manipulators without compromising
+cross-modal reasoning capabilities.
+4
+EFFICIENT TRAINING
+While foundational VLAs leverage pre-trained VLM back-
+bones for robust multimodal reasoning, they inherit pro-
+hibitive computational and data overheads, necessitating
+the advancement of Efficient Training methodologies to
+minimize resource footprint while maintaining competitive
+performance. As illustrated in Fig. 7, this chapter system-
+atically explores the spectrum of these techniques, focusing
+on two pivotal stages: (1) Efficient Pre-training, instilling
+foundational action capabilities into pre-trained VLMs or
+training the entire VLA from scratch with minimal over-
+head, and (2) Efficient Post-training, enabling the swift and
+effective deployment of VLAs to specific downstream tasks.
+We list representative works in Tab. 5.
+4.1
+Efficient Pre-Training
+As illustrated in Fig. 7 left, this section systematically ex-
+amines advancements categorized into data-efficient pre-
+training, efficient action representation, and other efficient
+pre-training strategies. By highlighting these innovations,
+we outline the critical pathways for developing robust, gen-
+eral VLA policies without incurring the traditional burden
+of extensive, resource-intensive pre-training cycles.
+4.1.1
+Data-Efficient Pre-training
+To mitigate the data scarcity inherent in embodied learning,
+data-efficient pre-training prioritizes the strategic utilization
+of scarce robotic trajectories alongside abundant non-robotic
+sources, such as ego-centric videos. This paradigm primarily
+evolves through two axes: (1) self-supervised objectives that
+extract intrinsic signals from unlabeled data, and (2) mixed-
+data co-training frameworks designed to bridge domain
+gaps.
+Self-Supervised Training. Self-supervised training synthe-
+sizes supervisory signals from unlabeled or passive datasets
+to alleviate the prohibitive cost of expert demonstrations.
+Current research focuses on two frontiers.
+First, to maximize the utility of existing robotic data,
+DTP [42] employs a diffusion-based trajectory prediction
+objective. By modeling future end-effector trajectories in the
+RGB domain, it bridges the vision-action modality gap and
+improves long-horizon generalization.
+
+
+JOURNAL OF LATEX CLASS FILES, VOL. 14, NO. 8, AUGUST 2021
+10
+Data-Efficient 
+Pre-training §4.1.1
+Efficient Action 
+Representation §4.1.2
+Other Pre-training 
+Strategies §4.1.3
+Supervised Fine-tuning §4.2.1
+RL-Based Methods §4.2.2
+Efficient Pre-Training §4.1
+VLA Pre-training: The entire process of migrating a general-purpose VLM 
+into the embodied domain to create an initial, action-aware policy.
+Efficient Post-Training §4.2
+VLA Post-training: The subsequent specialization of a generalist policy, adapting it to 
+excel in specific tasks, environments, or under particular resource constraints.
+Self-Supervised Training
+Mixed Data Co-training
+Suboptimal Data
+Action Space Compression
+Internet Semantic Data
+Latent Action Space
+Alignment
+Modality Alignment
+Multi-Stage Training
+Stage 1
+Modality 
+Alignment
+Stage 2
+Cognitive 
+Reasoning
+Stage 3
+Action 
+Fine-tuning
+Reinforcement Learning
+LoRA
+Pre-trained
+Weight
+A
+B
+Interaction Environment
+LoRA
+Pre-trained
+Weight
+A
+B
+MoManipVLA
+ControlVLA
+CronusVLA
+Sample-Efficient 
+Adaptation
+Online-RL
+Offline-RL
+Environment
+Reward, State
+Action
+RIPT-VLA, VLA-RL, SimpleVLA-RL, RPD
+Dual-Actor Fine-Tuning, World-Env
+Environment
+Rewards, States
+Actions
+ConRFT, CO-RFT, ARFM
+Logged Interactions
+Atomic Skill Library 
+OpenHelix
+……
+Fig. 7: Key strategies for Efficient Training (Sec. 4), comprising Efficient Pre-Training and Efficient Post-Training with their
+corresponding strategies.
+Second, a more prevalent direction leverages internet-
+scale ego-centric videos to bypass the need for explicit action
+labels. While LAPA [43] pioneered learning discrete latent
+action spaces from action-less videos, subsequent works
+have addressed its susceptibility to task-irrelevant noise
+(e.g., camera shake). For instance, Bu et al. [134] introduced
+a task-centric VQ-VAE to decouple essential actions from
+environmental dynamics, while LAWM [135] extended this
+principle to compact world-model architectures. Expanding
+beyond latent spaces, EgoVLA [136] and Being-H0 [137]
+utilize human anatomical priors (e.g., MANO parameters)
+to map human hand movements to robotic manipulation.
+Complementarily, RynnVLA-001 [138] and Wang et al. [139]
+demonstrate that pre-training on environment dynamics via
+generative world models provides a robust foundation for
+sample-efficient policy fine-tuning.
+Mixed Data Co-training. Mixed-data co-training enhances
+VLA efficiency and transferability by unifying heteroge-
+neous datasets of varying quality and modality. GeRM [93]
+utilizes a Conservative Q-Learning (CQL) framework to
+robustly ingest both expert and suboptimal data, mitigat-
+ing overestimation on out-of-distribution actions. To man-
+age cross-domain complexity, HAMSTER [98] adopts a hi-
+erarchical decoupling strategy—predicting 2D trajectories
+to condition 3D control—thereby efficiently assimilating
+massive non-robotic data. Similarly, GraspVLA [140] in-
+tegrates autoregressive perception with flow-matching ac-
+tion generation via Chain-of-Thought (CoT) reasoning. Fur-
+thermore, AnyPos [141] uses arm-decoupled estimation to
+extract transferable motion primitives from task-agnostic
+data, while TwinVLA [142] composes pretrained single-arm
+policies for bimanual control without bimanual pre-training.
+Similarly, WSA1 [143] combines heterogeneous data with
+3D world-action joint modeling for data-efficient general-
+ization.
+4.1.2
+Efficient Action Representation
+The high dimensionality and inherent noise of robot ac-
+tion spaces frequently impede VLA training efficiency and
+generalization. To address this, current research transitions
+from modeling raw control signals to learning compact,
+semantic motion primitives, primarily through action space
+compression and innovative structural modeling.
+Action Space Compression. A dominant strategy involves
+projecting continuous actions into distilled latent spaces to
+truncate the policy search space. While LAPA [43] and Bu
+et al. [134] utilize VQ-VAE [144] for its robust quantiza-
+tion benefits, RynnVLA-001 [138] and LAWM [135] lever-
+age standard VAE architectures or world-model priors to
+learn these embeddings. Moving beyond per-step encoding,
+FAST [21] achieves significant pre-training speedups by ap-
+plying sequence-level compression, such as DCT and BPE,
+thereby reducing dimensionality in the temporal domain.
+More recently, INN Adapter [145] constrains one-step flow
+matching within an invertible latent action manifold, pre-
+serving information while avoiding iterative denoising.
+Modality Alignment. Complementarily, efficiency is en-
+hanced by aligning action spaces with visual or anatomical
+priors. EgoVLA [136] bridges the human-robot domain gap
+through MANO-based shared action spaces, while VLA-
+Adapter [146] employs a Bridge Attention module to facil-
+itate cross-modal fusion. Furthermore, structural optimiza-
+tions, such as cVLA’s [147] adoption of image-coordinate-
+based encoding or ReSET’s [148] restructuring states, sim-
+plify the complex mapping from vision to actuation. Ulti-
+mately, these advancements enable VLA models to bypass
+low-level control noise and focus on mastering transferable
+motion primitives.
+4.1.3
+Other Pre-training Strategies
+Complementing data and action-centric optimizations, sev-
+eral specialized paradigms further bolster VLA pre-training
+efficiency. Multi-stage training [19], [42], [138], [140], [149],
+[162] in the pre-training phase partitions the learning
+pipeline into sequential phases, such as modality align-
+ment, cognitive reasoning, and action fine-tuning. Motion-
+WAM [163] stages egocentric dynamics pre-training, cross-
+embodiment grounding, and whole-body adaptation. This
+staged decoupling enables progressive representation trans-
+fer, allowing the model to consolidate foundational percep-
+tion before mastering complex physical interactions, thereby
+reducing aggregate computational overhead.
+
+
+JOURNAL OF LATEX CLASS FILES, VOL. 14, NO. 8, AUGUST 2021
+11
+TABLE 5: Representative works on Efficient Training. The “Training Phase” column denotes the specific learning stage
+where efficient optimizations are targeted. The “Strategies” markers “IL”, “On-RL”, and “Off-RL” correspond to efficiency-
+focused Imitation Learning, Online Reinforcement Learning, and Offline Reinforcement Learning paradigms, respectively.
+“Trainable modules” column outlines the specific architectural components updated during training.
+Method/Model
+Training Phase
+Strategies
+Trainable modules
+Key Innovations in Efficient Training
+GeRM [93]
+Pre-training
+Off-RL
+decoder-only Transformer + sparse MoE experts
+Sparse MoE routing, offline RL over demonstration and sub-optimal data.
+LAPA [43]
+Pre-training
+IL
+VLM backbone + action quantization model
+Unsupervised VQ-VAE quantization, label-free latent action extraction from video.
+HAMSTER [98]
+Pre-training
+IL
+vision encoder + LLM backbone + action module
+Hierarchical action modeling, embodiment-agnostic 2D path representation.
+DTP [42]
+Multi-stage training
+IL
+diffusion trajectory model + action module
+Diffusion-based trajectory synthesis, long-horizon task training configuration.
+Humanoid-VLA [149]
+Multi-stage training
+IL
+vision encoder + cross-attention module + LLM
+backbone + codebook
+Language–motion pre-alignment, parameter-efficient egocentric visual adaptation.
+GraspVLA [140]
+Multi-stage training
+IL
+LLM backbone + projector + flow action expert
+Synthetic data scaling, dual-stage grasping pre-training pipeline.
+UniVLA (Bu et al. ) [134]
+Multi-stage training
+IL
+VLM backbone + action expert
+Language-conditioned task-centric video latents for cross-embodiment policy learning.
+UniVLA (Wang et al.) [139]
+Pre-training
+IL
+multimodal transformer
+Multimodal tokenization, sparse data stream unification.
+EgoVLA [136]
+Pre-training
+IL
+VLM backbone + action head
+MANO-shared action space for egocentric transfer, human-to-robot retargeting.
+AnyPos [141]
+Pre-training
+IL
+DINOv2-Reg + DAD + MLP
+Inverse dynamics modeling, task-agnostic data utilization pipeline.
+Being-H0 [137]
+Pre-training
+IL
+LMM backbone + motion tokenizer + action expert
+Video-derived hand motion priors, physical instruction tuning implementation.
+RynnVLA-001 [138]
+Multi-stage training
+IL
+AR Transformer + ActionVAE + action head
+ActionVAE chunk compression and continuous mapping for multi-stage transfer.
+LAWM [135]
+Pre-training
+IL
+imitation learning model + world model
+Self-supervised imitation-world models for latent forecasts and action extraction.
+FAST [21]
+Pre-training
+IL
+autoregressive VLA with FAST action tokenizer
+DCT and BPE integration, action sequence compression via quantization.
+cVLA [147]
+Pre-training
+IL
+PaliGemma2 self-attention layers
+Image-space discrete keypose prediction, simulation-based training structure.
+VLA-Adapter [146]
+Pre-training
+IL
+ActionQuery + Bridge-Attention + action module
+Bridge Attention mechanism, vision-language feature injection into actions.
+ReSET [148]
+Pre-training
+IL
+scoring network + flow generator + action policy
+Human-video-guided initial-state restructuring with a flow-based reduction policy.
+RoboMamba [19]
+Multi-stage training
+IL
+vision encoder + LLM backbone + action head
+Mamba-based efficient alignment, followed by compact policy head adaptation.
+TinyVLA [45]
+Pre-training
+IL
+vision encoder + LLM backbone + policy head
+LoRA-based compact VLM initialization, direct policy transfer bypassing data.
+TVVE [95]
+Multi-stage training
+IL + Off-RL
+TaskMoE + MVEP + action module
+Pseudo-environment deployment, proactive informational perspective capturing.
+OpenVLA [1]
+Post-training
+IL
+VLM backbone
+Systematic PEFT evaluation, comparative analysis.
+Atomic Skill Library [150]
+Post-training
+IL
+skill-specific VLA policies
+Few-shot supervised fine-tuning, atomic skill VLA adaptation architecture.
+OpenVLA-OFT [14]
+Post-training
+IL
+VLM backbone + action head
+Parallel decoding implementation, action chunking integration, LoRA fine-tuning.
+MoManipVLA [151]
+Post-training
+IL
+VLM backbone
+Waypoint-guided supervised fine-tuning, mobile manipulation adaptation.
+OpenHelix [152]
+Post-training
+IL
+LLM backbone + <ACT> token + action expert
+Target-specific <ACT> token refinement, selective parameter updating.
+ControlVLA [153]
+Post-training
+IL
+additional cross-attention layers
+Object-centric representation injection, ControlNet-style adaptation architecture.
+CronusVLA [108]
+Post-training
+IL
+VLM backbone + cross-frame decoder
+Historical frame aggregation, single-to-multi-frame decoding transition design.
+InstructVLA [64]
+Post-training
+IL
+MoE adapter
+LoRA fine-tuning, MoE-adaptation module integration.
+RICL [154]
+Post-training
+IL
+LLM backbone
+Distance-weighted action interpolation, in-context training mechanism.
+ATE [155]
+Post-training
+IL
+ActionVAE + guidance module
+Latent space fine-tuning, unified latent guidance mechanism.
+RPD [156]
+Post-training
+On-RL
+action module
+MSE-guided on-policy exploration, VLA distillation into compact structures.
+RIPT-VLA [157]
+Post-training
+On-RL
+action head
+Dynamic rollout sampling, leave-one-out advantage estimation.
+VLA-RL [158]
+Post-training
+On-RL
+VLA policy + value model
+Trajectory-level RL, auto-regressive modeling, pseudo-labeled segment rewards.
+CO-RFT [159]
+Post-training
+Off-RL
+action expert + critic network
+Action-chunk TD learning extension, offline RL policy fine-tuning.
+ARFM [160]
+Post-training
+Off-RL
+VLM backbone + action expert
+Loss scaling factor introduction, flow matching loss modification.
+SimpleVLA-RL [13]
+Post-training
+On-RL
+VLM backbone + action head
+VLA-specific trajectory sampling, parallelized training execution.
+RehearseVLA [161]
+Post-training
+On-RL
+world model + VLA Policy + reflector
+Video-based world model deployment, resettable virtual environment.
+Strategic integration of reinforcement learning (RL)
+and modular adaptation further catalyzes this efficiency.
+To maximize data utility, GeRM [93] employs Conserva-
+tive Q-Learning to ingest suboptimal trajectories, while
+TVVE [95] utilize pseudo-environments to accelerate con-
+vergence by bypassing real-world trial-and-error. Paral-
+lelly, parameter-efficient fine-tuning (PEFT) via Low-Rank
+Adaptation (LoRA [46]) is adopted in [44], [45] to inject
+lightweight adapters into frozen VLM backbones. This ap-
+proach preserves the potent multimodal priors of large-scale
+models while minimizing the gradient updates required for
+action integration, yielding resource-aware VLAs without
+compromising performance.
+4.2
+Efficient Post-Training
+As illustrated in Fig. 7 right, these methods encompass
+supervised fine-tuning for targeted parameter updates and
+reinforcement learning-based approaches for policy opti-
+mization. Notably, efficient post-training adapts pretrained
+VLAs to downstream embodiments and tasks while reduc-
+ing parameter, data, interaction, or optimization costs.
+4.2.1
+Supervised Fine-tuning
+Supervised Fine-Tuning (SFT) specializes pre-trained VLAs
+for downstream tasks, balancing task-specific proficiency
+with the preservation of multimodal priors. Systematic
+benchmarking in OpenVLA PEFT [1] identifies LoRA as
+the optimal performance-compute trade-off. OpenVLA-
+OFT [14] couples LoRA with parallel chunk decoding, In-
+structVLA [64] with MoE adapters, and Omaisan et al. [164]
+with 4-bit quantization for 8GB consumer GPUs; LoRA-
+SP [165] further replaces fixed ranks with input- and layer-
+adaptive capacity.
+To overcome the dependency on extensive labeled data,
+recent research emphasizes sample-efficient adaptation
+through structural and contextual priors. Methods such
+as ControlVLA [153] and MoManipVLA [151] utilize zero-
+initialized layers or bi-level trajectory optimization to enable
+successful transfer with as few as 10–50 samples. Com-
+plementarily, OpenHelix [152] updates a learnable <ACT>
+token atop a frozen MLLM, while CronusVLA [108] in-
+troduces lightweight cross-frame decoding for multi-frame
+adaptation. Beyond gradient-based tuning, RICL [154]
+adopts In-Context Learning (ICL) to retrieve task-relevant
+prompts, while ATE [155] employs energy-guided latent
+alignment to steer policy distributions. Together, these
+strategies facilitate a transition from broad digital knowl-
+edge to specialized physical expertise with minimal over-
+head.
+4.2.2
+RL-Based Methods
+While SFT relies heavily on demonstration quality, rein-
+forcement learning (RL)-based post-training provides a ro-
+bust mechanism to overcome data scarcity and environmen-
+tal variability. These methodologies span online paradigms
+that refine policies through interactive rollouts and offline
+frameworks that optimize policies and value functions from
+fixed trajectory datasets.
+Online Adaptation and Exploration. Online RL enhances
+VLA proficiency through real-time environment feedback
+
+
+JOURNAL OF LATEX CLASS FILES, VOL. 14, NO. 8, AUGUST 2021
+12
+and sophisticated reward engineering. To achieve extreme
+sample efficiency, RIPT-VLA [157] combines leave-one-out
+advantage estimation with PPO and sparse binary rewards,
+improving an SFT policy from 4% to 97% with only one
+demonstration. VLA-RL [158] instead employs PPO with a
+VLM-based process reward model and a curriculum selec-
+tion strategy, while SimpleVLA-RL [13] adopts GRPO with
+binary outcome rewards and exploration-enhancing rollout
+strategies. To reduce RL overhead, RehearseVLA [161] shifts
+exploration to virtual simulators, RPD [156] distills VLA
+guidance into compact RL experts, and RL Token [166]
+freezes the VLA while training lightweight actor–critic
+heads on its learned RL token. Furthermore, human-in-the-
+loop paradigms, such as the "Talk-and-Tweak" scheme [167],
+incorporate linguistic corrections into diffusion-based mod-
+els, enabling rapid error recovery and multi-robot coordina-
+tion.
+Offline Value Regularization. In contrast, offline RL focuses
+on maximizing the utility of archived trajectories while mit-
+igating the distribution shift inherent in out-of-distribution
+(OOD) actions. Central to this axis, the offline stage of Con-
+RFT [168] and CO-RFT [159] employ Cal-QL [169] to penal-
+ize overestimation of OOD actions, integrating consistency
+objectives or transformer-based critics to stabilize value-
+based learning. Building on these foundations, ARFM [160]
+introduces adaptive scaling in flow-matching losses to curb
+variance and bolster perturbation robustness. Collectively,
+these RL-driven pipelines empower VLAs to transcend the
+limits of passive imitation, fostering autonomous prowess
+and data-thrifty adaptation.
+4.3
+Discussion
+4.3.1
+Innovations
+The core of efficient training paradigms lies in establishing
+an embodied learning mechanism that balances training-
+resource efficiency with robust generalization performance
+across the model training lifecycle. During the pre-training
+stage, efficiency is primarily driven by mitigating the em-
+bodied data-silo effect through the extraction of latent
+skills from unannotated internet videos [43], [139], [149] or
+anatomical priors [136], combined with multi-dimensional
+action-space compression to shrink the policy search space
+and accelerate convergence. In the subsequent post-training
+phase, downstream adaptation is highly optimized through
+parameter- and sample-efficient supervised fine-tuning that
+drastically reduces training overhead via structural or con-
+textual priors [14], [64], seamlessly coupled with interactive
+online exploration [167] and conservative offline reinforce-
+ment learning [159], [168] to achieve rapid task specializa-
+tion while robustly safeguarding against out-of-distribution
+policy collapse.
+4.3.2
+Limitations, Challenges and Future Works
+Despite these advances, kinematic and dynamic discrep-
+ancies between human egocentric data and robotic plat-
+forms introduce significant domain noise, degrading the
+transferability of cross-embodied action priors [136]. Fur-
+thermore, while PEFT methods (e.g., LoRA) can limit adap-
+tation capacity under restrictive trainable-parameter bud-
+gets, particularly when substantial policy reconfiguration
+Human-in-the-Loop Data Collection
+Simulation Data Collection
+Internet-Scale and Cross-Domain Data Utilization
+Community-Contributed Data
+Internet-Scale Video Data
+Egocentric Human Videos
+Self-Exploration Data Collection 
+Data Augmentation
+Fig. 8: Taxonomy of Efficient Data Collection strategies
+in VLAs. This figure illustrates the primary approaches
+under Sec. 5, encompassing human-in-the-loop, simulated,
+reusability-oriented, self-driven, and augmentative tech-
+niques aimed at scaling dataset acquisition and improving
+data collection efficiency.
+is required [170]. During post-training, RL-based online
+methods often suffer from sample inefficiency and high
+gradient variance under sparse rewards [171]. Conversely,
+offline RL is susceptible to action-distribution shift and Q-
+value overestimation on OOD actions [159], [168].
+Future
+research
+should
+prioritize
+physics-informed,
+closed-loop training paradigms. To better assimilate human
+egocentric data, these paradigms could explore explicitly
+incorporating geometric, kinematic, or physical consistency
+constraints into training objectives, such as a kinematic
+consistency loss Lkinematics. Furthermore, to reduce reliance
+on task-specific reward engineering, future RL post-training
+may exploit learned progress signals, adaptive multi-teacher
+guidance [172], and hierarchical RL frameworks to system-
+atically address the challenge of reward sparsity.
+5
+EFFICIENT DATA COLLECTION
+VLA performance depends on diverse, high-quality demon-
+strations, but data collection via human teleoperation is
+costly and hard to scale. Efficient Data Collection strives to
+scale up high-quality datasets at significantly reduced time
+and resource expenditure. As illustrated in Fig. 8, Recent
+efforts to overcome these challenges have pursued sev-
+eral strategies, including human-in-the-loop data collection
+(Sec. 5.1), simulation data collection (Sec. 5.2), Internet-scale
+and cross-domain data utilization (Sec. 5.3), self-exploration
+data collection (Sec. 5.4), and data augmentation (Sec. 5.5).
+We systematically review these strategies, analyzing their
+core principles and representative methods, with a concise
+summary provided in Tab. 6.
+5.1
+Human-in-the-Loop Data Collection
+Human-in-the-loop data collection is limited by expert-
+dependent, one-to-one demonstrations, leading to data
+
+
+JOURNAL OF LATEX CLASS FILES, VOL. 14, NO. 8, AUGUST 2021
+13
+TABLE 6: Representative works on Efficient Data Collection. Categories follow Sec. 5: (A) Human-in-the-loop Data
+Collection, (B) Simulation Data Collection, (C) Internet-Scale and Cross-Domain Data Utilization, (D) Self-Exploration
+Data Collection, and (E) Data Augmentation. “Dataset Composition” reports quantity only, and “−” means not specified.
+“Quality Control” summarizes data validation or correction. “Collection” Acceleration summarizes reductions in real-robot
+data collection.
+Method/Dataset
+Category Dataset Composition
+Quality Control
+Collection Acceleration
+CLIP-RT [87]
+(A)
+18.1M transitions,21K in-domain transitions
+STA checks; heuristic labels.
+Low-skill teleop + STA expansion.
+GCENT [173]
+(A)
+48K–62K real frames.
+HDF5 validation; mode labels; Task Sentinel.
+Failure rewind/refine; one-to-many supervision.
+GeRM [93]
+(B)
+257K simulation trajectories.
+Success/failure labels; CQL penalty.
+Automatic Isaac Gym rollouts.
+GraspVLA [140]
+(B)
+1B grasp frames.
+CuRobo success; ray-traced randomization.
+Parallel synthetic grasp generation.
+cVLA [147]
+(B)
+150k synthetic training samples.
+Execution success; visibility/manual filters.
+Randomized simulation pre-training.
+RoboTwin 2.0 [16]
+(B)
+100K+ expert trajectories.
+10 trials; log/VLM diagnosis; ≤5 repairs.
+Code synthesis + simulation feedback.
+ReBot [174]
+(B)
+220 real episodes.
+Replay validation; VBench check.
+Simulation replay + background inpainting.
+R2R2R [175]
+(B)
+1 scan + 1 demo →50–1000 renders/task.
+3DGS tracking; interpolation; real eval.
+Single scan/demo to many renders.
+RealMirror [176]
+(B)
+5 scenarios; 1K+ trajectories.
+Jump/jitter filter; temporal ensembling.
+VR/Isaac reusable simulation demos.
+SmolVLA [20]
+(C)
+481 sets; 22.9K episodes.
+VLM labels; camera-view normalization.
+Community-data reuse.
+EgoVLA [136]
+(C)
+∼500K image-action pairs.
+Wrist/MANO retargeting; downsampling.
+Ego-video pre-training; few robot demos.
+RynnVLA-001 [138]
+(C)
+12M egocentric + 244K robot videos; 798 demonstrations.
+Keypoint filtering; Qwen2-VL captions.
+Web ego-video pre-training; small teleop set.
+EgoScaler [177]
+(C)
+45,157 egocentric episodes; 800 robot episodes.
+GPT-4o parsing; BGTS/distance filters.
+Annotation-free ego-video extraction.
+Being-H0 [137]
+(C)
+150M+ samples; 1,000+ hours.
+MANO alignment; GRQ tokens.
+Hand-video physical tuning.
+EMMA [178]
+(C)
+3 tasks; 20–50 seed demos.
+Depth/view/text filters; AdaMix.
+Text-guided video variant synthesis.
+Humanoid-VLA [149]
+(C)
+0.929M clips; 557.3M frames; 7,790 hours.
+Mocap quality; self-supervision.
+Self-supervised motion expansion.
+AnyPos [141]
+(D)
+610K pairs / 638 trajectories.
+Uniform coverage; PPO feasibility.
+10h autonomous exploration.
+SimpleVLA-RL [13]
+(D)
+1–1000 demonstrations/task; simulation rollouts.
+Binary reward; dynamic sampling.
+Simulation RL rollout generation.
+DiffusionRLVLA [179]
+(D)
+130 tasks; 50 trajectories/task.
+Efficiency, smoothness, variance checks.
+BC-warmed diffusion RL demos.
+World-Env [180]
+(D)
+5 demonstrations/task + self-explored rollouts.
+VLM reflector;
+World-model virtual exploration.
+VLA-RFT [181]
+(D)
+- 16 rollouts/update.
+L1+LPIPS reward verification.
+World-model reward rollouts.
+LLaRA [17]
+(E)
+0.8K/8K/80K demonstrations + six auxiliary tasks.
+Rules; GPT-4 rephrasing; oracle boxes.
+Conversational/auxiliary relabeling.
+InstructVLA [64]
+(E)
+650K annotated interactions.
+GPT-4o/GT instruction; 95.4% success.
+Automatic instruction annotation.
+ReconVLA [182]
+(E)
+100K+ trajectories; 2M samples.
+Grounding DINO gaze; recon/action loss.
+Gaze reconstruction on open data.
+ERMV [183]
+(E)
+−.
+EMA-Attn/SST; expert mask correction.
+4D sequence editing; selective masks.
+scarcity. Recent work shifts humans to high-level supervi-
+sion to improve scalability. CLIP-RT [87] facilitates collection
+via natural language interfaces, yet still requires constant
+human presence. HiFi-UMI [184] improves robot-free UMI
+capture fidelity for deployable demonstrations. Moving to-
+ward greater autonomy, GCENT [173] employs a "guardian"
+strategy, where humans intervene only via rewind-and-
+correction during failures. This selective intervention allows
+a single operator to manage multiple robots, significantly
+enhancing collection throughput.
+5.2
+Simulation Data Collection
+Human-in-the-loop optimizations improve efficiency but
+still yield limited, homogeneous data. In contrast, simula-
+tion enables automated, parallel generation of diverse large-
+scale datasets across varied settings and embodiments at far
+lower cost.
+To bypass the constraints of physical collection, recent
+research leverages massively parallel simulation for data
+synthesis. GraspVLA [140], GeRM [93], and cVLA [147]
+utilize modular experts, pre-trained policies, or privileged
+analytical models to generate billion-frame or multi-modal
+datasets autonomously. InternData-A1 [66] extends this idea
+to generalist pre-training with high-fidelity synthetic trajec-
+tories across skills, scenes, and embodiments. Advancing
+this, RoboTwin 2.0 [16] employs a code-generation agent
+for closed-loop task synthesis and robot-specific motion
+planning. DynamicVLA [117] further targets dynamic-object
+manipulation through automatic synthetic collection plus
+a small non-teleoperated real set. To mitigate the sim-to-
+real gap, these works employ domain randomization and
+photorealistic rendering.
+Further fidelity is achieved via real-anchored paradigms:
+ReBot [174] replays authentic trajectories in simulated
+scenes with real-background inpainting, while R2R2R [175]
+converts human videos into 3D assets to track complex
+trajectories. Alternatively, RealMirror [176] bridges the gap
+online by integrating WebXR teleoperation with physics-
+filtered simulation. Together, these methods transition from
+pure synthesis to reality-grounded pipelines, enabling the
+scale required for robust VLA training.
+5.3
+Internet-Scale and Cross-Domain Data Utilization
+Recent work leverages internet-scale robot and egocentric
+video data to reduce sim-to-real gaps and dataset costs.
+SmolVLA [20] shows that standardizing noisy multi-source
+robot data with VLM-generated descriptions and viewpoint
+normalization enables state-of-the-art performance using
+much less data.
+Beyond robotic data, leveraging human egocentric
+videos offers a more abundant resource. EgoVLA [136]
+treats humans as a specific "embodiment," while RynnVLA-
+001
+[138]
+automates
+this
+acquisition
+through
+pose-
+estimation-based curation. To bridge the embodiment gap,
+EgoScaler [177] and Being-H0 [137] extract 6-DoF trajecto-
+ries and fine-grained hand poses to convert passive observa-
+tions into actionable signals. RoboWheel [185] adds contact-
+rich reconstruction and cross-embodiment retargeting to
+turn human videos into robotic supervision. Further, Mim-
+icDreamer [186] and DreamTransfer [178] employ diffusion
+models to synthesize photorealistic robot demonstrations
+from human videos, aiming to improve visual and kine-
+matic alignment. Finally, HumanoidVLA [149] extends this
+scope to third-person videos by decomposing poses into
+
+
+JOURNAL OF LATEX CLASS FILES, VOL. 14, NO. 8, AUGUST 2021
+14
+structured tokens, further mitigating data scarcity through
+self-supervision.
+5.4
+Self-Exploration Data Collection
+Beyond passive data acquisition, autonomous exploration
+transforms data collection into a self-improving process.
+Initially, AnyPos [141] use RL to autonomously map the
+robot’s reachable workspace before task-specific learning.
+Building on this, SimpleVLA-RL [13] utilizes online RL
+to turn the VLA into a trajectory generator. To enhance
+exploration quality, Yang et al. [179] replace standard poli-
+cies with diffusion models, generating synthetic data that
+improves over original demonstrations. To further reduce
+interaction costs, exploration is migrating toward virtual en-
+vironments.RehearseVLA [161] leverages high-fidelity sim-
+ulators for economic data augmentation; its generalizability
+is limited by predefined environments. Addressing this,
+VLA-RFT [181] learns a data-driven world model from
+offline data. This evolution shifts VLA training from passive
+accumulation to fully active, scalable generation.
+5.5
+Data Augmentation
+Data augmentation enhances VLA efficiency by maximizing
+the utility of existing trajectories through semantic, tempo-
+ral, and visual transformations. Semantic enrichment meth-
+ods, such as LLaRA [17] and InstructVLA [64], use LLMs
+(e.g., GPT-4o) to automate hierarchical annotations and aux-
+iliary tasks, preventing the degradation of pre-trained VLM
+capabilities. Similarly, RoboChemist [9] diversifies instruc-
+tions and visual prompts, while ReconVLA [182] generates
+reconstruction objectives via automated region segmenta-
+tion.
+Beyond semantics, augmentation targets state-space di-
+versity and visual appearance. Seeing Realism from Simu-
+lation [187] narrows the visual gap of simulated trajectories
+via realistic video transfer while preserving task and action
+information. Finally, ERMV [183] manipulates the visual
+modality by propagating targeted frame edits across 4D
+sequences using motion-aware attention, synthesizing new
+training views without requiring new physical demonstra-
+tions.
+5.6
+Discussion
+5.6.1
+Innovations
+Efficient data collection for VLAs is moving from one-to-
+one teleoperation toward reusable data engines that com-
+bine human supervision, simulation, cross-domain videos,
+autonomous exploration, and augmentation. Human-in-the-
+loop systems reduce expert burden by replacing continuous
+teleoperation with language-conditioned interaction or se-
+lective rewind-and-refine correction [87], [173]. Simulation-
+based pipelines then scale collection through parallel expert
+generation, code-driven task synthesis, and robot-specific
+motion planning [16], [93], [140], [147], while real-anchored
+pipelines use real trajectories, human videos, or online
+teleoperation to improve visual and physical fidelity [174],
+[175], [176]. A complementary line standardizes heteroge-
+neous robot data or converts human and egocentric videos
+into action-relevant supervision [20], [136], [137], [138],
+[149], [177], [186]. Finally, self-exploration and augmentation
+close the loop by collecting new trajectories from policy in-
+teraction and enriching existing data with semantic, spatial,
+temporal, or visual transformations [17], [64], [141], [179],
+[183].
+5.6.2
+Limitations, Challenges and Future Works
+Despite these advances, data acquisition remains con-
+strained by a fundamental fidelity-scalability trade-off. Real-
+world demonstrations offer high-fidelity physical ground-
+ing at prohibitive costs, whereas scalable synthetic and
+video datasets suffer from domain shifts across embodi-
+ments, contact dynamics, and viewpoints [16], [41], [52],
+[65], [187], [188]. While internet and egocentric videos mit-
+igate data scarcity, their absence of force, proprioception,
+and actionable annotations introduces kinematic ambigui-
+ties that generative datasets cannot fully resolve [136], [137],
+[149], [177], [186]. Additionally, autonomous exploration
+introduces a safety-efficiency dilemma: maximizing state
+coverage risks hardware collisions and noisy reward signals,
+which degrade policy optimization [13], [141], [179].
+Therefore, future research must prioritize robust data in-
+frastructures integrating standardized multimodal schemas,
+uncertainty-aware filtering, physics-grounded sim-to-real
+validation, and closed-loop engines that co-optimize col-
+lection efficiency, safety, and downstream policy perfor-
+mance [16], [173], [176], [187], [188].
+6
+APPLICATIONS
+Efficiency bridges VLA intelligence and physical-world
+deployment. In latency-critical applications such as au-
+tonomous driving and mobile manipulation, Efficient
+Model Design reduces perception–reasoning–action over-
+head through compact architectures, token reduction, and
+fast decoding [5], [20], [91], [189], [190]. In data-scarce appli-
+cations such as household and industrial robotics, Efficient
+Training adapts pretrained VLAs to new tasks and embodi-
+ments with lower tuning cost [151], [153], [170]. When open-
+world deployment must cover diverse tasks, embodiments,
+and environments, Efficient Data Collection reduces costly
+teleoperation by expanding reusable supervision through
+standardized datasets, simulation, egocentric videos, self-
+exploration, and generative augmentation [16], [41], [136],
+[140], [141]. We therefore select several representative appli-
+cation directions for more detailed discussion.
+6.1
+Intelligent Vehicles and Autonomous Driving
+Autonomous driving uses VLAs to map multimodal traffic
+observations and high-level intent into trajectories or control
+actions. The central efficiency constraint is real-time reason-
+ing under onboard compute limits, where dense scenes and
+long-tail hazards leave little tolerance for slow deliberation
+or unstable action decoding [5], [189], [190]. Recent methods
+address this through adaptive reasoning and reinforcement
+fine-tuning [189], [191], diffusion-based planning [192], to-
+ken pruning [5], and masked VLA diffusion for efficient and
+explainable planning [190].
+
+
+JOURNAL OF LATEX CLASS FILES, VOL. 14, NO. 8, AUGUST 2021
+15
+6.2
+Mobile Manipulation and Smart Home
+Mobile manipulation and smart-home robotics require
+VLAs to navigate indoor spaces, manipulate objects, and
+follow open-vocabulary instructions. Efficiency is limited
+by edge deployment, privacy-preserving inference, long-
+horizon base-arm coordination, and sparse household
+demonstrations [94]. Recent work responds with compact
+VLA backbones and asynchronous inference [20], faster
+edge-oriented action decoding [91], transfer to mobile ma-
+nipulation [151], and spatially grounded training with
+depth, multi-view, and temporal supervision [193].
+6.3
+Industrial Manufacturing and Logistics
+Industrial manufacturing and logistics involve VLA-based
+manipulation, inspection, assembly, disassembly, process
+control, and warehouse operation. The efficiency challenge
+shifts from single-task success to throughput, continuous-
+run reliability, precision placement, and contact-rich con-
+trol [194], [195], [196]. Recent studies evaluate VLA transfer
+under industrial constraints [194], use hybrid reasoning for
+adaptive manufacturing perception and process control [7],
+add explicit skills for contact-rich disassembly [195], and
+report on-device humanoid logistics with productivity and
+reliability metrics [196].
+6.4
+Human-Robot Collaboration in Medical Assistance
+Human-robot collaboration and medical assistance require
+VLAs to infer intent, support context-aware multimodal
+interaction [197], and execute assistive actions such as tool
+handover or surgical support. Their efficiency bottlenecks
+include real-time interaction, limited user-specific data, and
+safety-critical recovery [8], [198]. Recent work studies real-
+time surgical instrument handover [8] and reflective collab-
+oration with mixture-of-experts action generation [198].
+7
+CONCLUSION
+This survey systematically charts the emergent field of Effi-
+cient VLAs, providing the first unified taxonomy focusing
+on the model-training-data loop to consolidate the frag-
+mented efforts addressing their prohibitive computational
+and data bottlenecks. We demonstrate that current solutions
+converge upon three interdependent pillars, including Effi-
+cient Model Design, Efficient Training, and Efficient Data
+Collection. Our synthesis uncovers the intrinsic trade-offs
+between model compactness and multimodal expressivity,
+providing a structured perspective for understanding the
+design tensions that characterize this space. The challenges
+and future directions delineated are a direct consequence of
+this synthesis, charting a necessary roadmap that moves be-
+yond isolated optimizations toward adaptive, co-designed
+systems. This work thus serves to support this transition,
+contributing to the development from resource-bound pro-
+totypes toward deployable physical-world intelligence.
+REFERENCES
+[1]
+M. J. Kim, K. Pertsch, S. Karamcheti, T. Xiao, A. Balakrishna,
+S. Nair, R. Rafailov, E. P. Foster, P. R. Sanketi, Q. Vuong et al.,
+“Openvla: An open-source vision-language-action model,” in
+Conference on Robot Learning.
+PMLR, 2025, pp. 2679–2713.
+[2]
+K. Black, N. Brown, D. Driess, A. Esmail, M. Equi, C. Finn,
+N. Fusai, L. Groom, K. Hausman, B. Ichter et al., “π0: A vision-
+language-action flow model for general robot control,” arXiv
+preprint arXiv:2410.24164, 2024.
+[3]
+B. Zitkovich, T. Yu, S. Xu, P. Xu, T. Xiao, F. Xia, J. Wu, P. Wohlhart,
+S. Welker, A. Wahid et al., “Rt-2: Vision-language-action models
+transfer web knowledge to robotic control,” in Conference on Robot
+Learning.
+PMLR, 2023, pp. 2165–2183.
+[4]
+Q. Li, Y. Liang, Z. Wang, L. Luo, X. Chen, M. Liao, F. Wei,
+Y. Deng, S. Xu, Y. Zhang et al., “Cogact: A foundational vision-
+language-action model for synergizing cognition and action in
+robotic manipulation,” arXiv preprint arXiv:2411.19650, 2024.
+[5]
+J. Cao, Q. Zhang, P. Jia, X. Zhao, B. Lan, X. Zhang, X. Wei,
+S. Chen, L. Li, X. Liu et al., “Fastdrivevla: Efficient end-to-end
+driving via plug-and-play reconstruction-based token pruning,”
+in Proceedings of the AAAI Conference on Artificial Intelligence,
+vol. 40, no. 4, 2026, pp. 2571–2579.
+[6]
+X. Zhou, X. Han, F. Yang, Y. Ma, V. Tresp, and A. Knoll,
+“Opendrivevla: Towards end-to-end autonomous driving with
+large vision language action model,” in Proceedings of the AAAI
+Conference on Artificial Intelligence, vol. 40, no. 16, 2026, pp. 13 782–
+13 790.
+[7]
+C. Margadji and S. W. Pattinson, “Hybrid reasoning for per-
+ception, explanation, and autonomous action in manufacturing,”
+Nature Communications, 2026.
+[8]
+S. Li, J. Wang, R. Dai, W. Ma, W. Y. Ng, Y. Hu, and Z. Li,
+“Robonurse-vla: Robotic scrub nurse system based on vision-
+language-action model,” in 2025 IEEE/RSJ International Conference
+on Intelligent Robots and Systems (IROS).
+IEEE, 2025, pp. 3986–
+3993.
+[9]
+Z. Zhang, C. Yue, H. Xu, M. Liao, X. Qi, H.-a. Gao, Z. Wang,
+and H. Zhao, “Robochemist: Long-horizon and safety-compliant
+robotic chemical experimentation,” in Conference on Robot Learn-
+ing.
+PMLR, 2025, pp. 3537–3568.
+[10]
+L. Beyer, A. Steiner, A. S. Pinto, A. Kolesnikov, X. Wang, D. Salz,
+M. Neumann, I. Alabdulmohsin, M. Tschannen, E. Bugliarello
+et al., “Paligemma: A versatile 3b vlm for transfer,” arXiv preprint
+arXiv:2407.07726, 2024.
+[11]
+S. Karamcheti, S. Nair, A. Balakrishna, P. Liang, T. Kollar, and
+D. Sadigh, “Prismatic vlms: investigating the design space of
+visually-conditioned language models,” in Proceedings of the 41st
+International Conference on Machine Learning, 2024, pp. 23 123–
+23 144.
+[12]
+J. Bjorck, F. Castañeda, N. Cherniadev, X. Da, R. Ding, L. Fan,
+Y. Fang, D. Fox, F. Hu, S. Huang et al., “Gr00t n1: An open
+foundation model for generalist humanoid robots,” arXiv preprint
+arXiv:2503.14734, 2025.
+[13]
+H. Li, Y. Zuo, J. Yu, Y. Zhang, Y. Zhaohui, K. Zhang, X. Zhu,
+Y. Zhang, T. Chen, G. Cui et al., “Simplevla-rl: Scaling vla training
+via reinforcement learning,” in International Conference on Learn-
+ing Representations, vol. 2026, 2026, pp. 125 846–125 869.
+[14]
+M. J. Kim, C. Finn, and P. Liang, “Fine-tuning vision-language-
+action models: Optimizing speed and success,” arXiv preprint
+arXiv:2502.19645, 2025.
+[15]
+Q. Bu, J. Cai, L. Chen, X. Cui, Y. Ding, S. Feng, S. Gao, X. He,
+X. Hu, X. Huang et al., “Agibot world colosseo: A large-scale
+manipulation platform for scalable and intelligent embodied
+systems,” arXiv preprint arXiv:2503.06669, 2025.
+[16]
+T. Chen, Z. Chen, B. Chen, Z. Cai, Y. Liu, Z. Li, Q. Liang, X. Lin,
+Y. Ge, Z. Gu et al., “Robotwin 2.0: A scalable data generator
+and benchmark with strong domain randomization for robust
+bimanual robotic manipulation,” arXiv preprint arXiv:2506.18088,
+2025.
+[17]
+X. Li, C. Mata, J. Park, K. Kahatapitiya, Y. S. Jang, J. Shang,
+K. Ranasinghe, R. D. Burgert, M. Cai, Y. J. Lee et al., “Llara:
+Supercharging robot learning data for vision-language policy,” in
+The Thirteenth International Conference on Learning Representations,
+2025.
+[18]
+R. Zhang, M. Dong, Y. Zhang, L. Heng, X. Chi, G. Dai, L. Du,
+D. Wang, Y. Du, and S. Zhang, “Mole-vla: Dynamic layer-
+skipping vision language action model via mixture-of-layers for
+efficient robot manipulation,” in Proceedings of the AAAI Con-
+ference on Artificial Intelligence, vol. 40, no. 22, 2026, pp. 18 764–
+18 772.
+[19]
+J. Liu, M. Liu, Z. Wang, P. An, X. Li, K. Zhou, S. Yang, R. Zhang,
+Y. Guo, and S. Zhang, “Robomamba: Efficient vision-language-
+action model for robotic reasoning and manipulation,” Advances
+
+
+JOURNAL OF LATEX CLASS FILES, VOL. 14, NO. 8, AUGUST 2021
+16
+in Neural Information Processing Systems, vol. 37, pp. 40 085–40 110,
+2024.
+[20]
+M. Shukor, D. Aubakirova, F. Capuano, P. Kooijmans, S. Palma,
+A. Zouitine, M. Aractingi, C. Pascal, M. Russi, A. Marafioti et al.,
+“Smolvla: A vision-language-action model for affordable and
+efficient robotics,” arXiv preprint arXiv:2506.01844, 2025.
+[21]
+K. Pertsch, K. Stachowicz, B. Ichter, D. Driess, S. Nair, Q. Vuong,
+O. Mees, C. Finn, and S. Levine, “Fast: Efficient action to-
+kenization for vision-language-action models,” arXiv preprint
+arXiv:2501.09747, 2025.
+[22]
+Y. Yang, Y. Wang, Z. Wen, L. Zhongwei, C. Zou, Z. Zhang,
+C. Wen, and L. Zhang, “Efficientvla: Training-free acceleration
+and compression for vision-language-action models,” Advances
+in Neural Information Processing Systems, vol. 38, pp. 40 891–40 914,
+2026.
+[23]
+Y. Ma, Z. Song, Y. Zhuang, J. Hao, and I. King, “A survey on
+vision–language–action models for embodied ai,” IEEE Transac-
+tions on Neural Networks and Learning Systems, 2026.
+[24]
+M. U. Din, W. Akram, L. S. Saoud, J. Rosell, and I. Hussain,
+“Vision language action models in robotic manipulation: A sys-
+tematic review,” arXiv preprint arXiv:2507.10672, 2025.
+[25]
+D. Zhang, J. Sun, C. Hu, X. Wu, Z. Yuan, R. Zhou, F. Shen,
+and Q. Zhou, “Pure vision language action (vla) models: A
+comprehensive survey,” arXiv preprint arXiv:2509.19012, 2025.
+[26]
+R. Shao, W. Li, L. Zhang, R. Zhang, Z. Liu, R. Chen, and L. Nie,
+“Large vlm-based vision-language-action models for robotic ma-
+nipulation: A survey,” arXiv preprint arXiv:2508.13073, 2025.
+[27]
+Y. Zhong, F. Bai, S. Cai, X. Huang, Z. Chen, X. Zhang, Y. Wang,
+S. Guo, T. Guan, K. N. Lui et al., “A survey on vision-language-
+action models: An action tokenization perspective,” arXiv preprint
+arXiv:2507.01925, 2025.
+[28]
+T.-Y. Xiang, A.-Q. Jin, X.-H. Zhou, M.-J. Gui, X.-L. Xie, S.-Q. Liu,
+S.-Y. Wang, S.-B. Duan, F.-C. Xie, W.-K. Wang et al., “Parallels
+between vla model post-training and human motor learning:
+Progress, challenges, and trends,” arXiv preprint arXiv:2506.20966,
+2025.
+[29]
+A. Dosovitskiy, L. Beyer, A. Kolesnikov, D. Weissenborn, X. Zhai,
+T. Unterthiner, M. Dehghani, M. Minderer, G. Heigold, S. Gelly
+et al., “An image is worth 16x16 words: Transformers for image
+recognition at scale,” in International Conference on Learning Repre-
+sentations, 2020.
+[30]
+X. Zhai, B. Mustafa, A. Kolesnikov, and L. Beyer, “Sigmoid loss
+for language image pre-training,” in Proceedings of the IEEE/CVF
+international conference on computer vision, 2023, pp. 11 975–11 986.
+[31]
+M. Oquab, T. Darcet, T. Moutakanni, H. Vo, M. Szafraniec,
+V. Khalidov, P. Fernandez, D. Haziza, F. Massa, A. El-Nouby et al.,
+“Dinov2: Learning robust visual features without supervision,”
+Transactions on Machine Learning Research Journal, 2024.
+[32]
+A. Radford, J. W. Kim, C. Hallacy, A. Ramesh, G. Goh, S. Agar-
+wal, G. Sastry, A. Askell, P. Mishkin, J. Clark et al., “Learning
+transferable visual models from natural language supervision,”
+in International conference on machine learning.
+PmLR, 2021, pp.
+8748–8763.
+[33]
+J. Bai, S. Bai, Y. Chu, Z. Cui, K. Dang, X. Deng, Y. Fan, W. Ge,
+Y. Han, F. Huang et al., “Qwen technical report,” arXiv preprint
+arXiv:2309.16609, 2023.
+[34]
+A. Chowdhery, S. Narang, J. Devlin, M. Bosma, G. Mishra,
+A. Roberts, P. Barham, H. W. Chung, C. Sutton, S. Gehrmann
+et al., “Palm: Scaling language modeling with pathways,” Journal
+of Machine Learning Research, vol. 24, no. 240, pp. 1–113, 2023.
+[35]
+G. Team, T. Mesnard, C. Hardin, R. Dadashi, S. Bhupatiraju,
+S. Pathak, L. Sifre, M. Rivière, M. S. Kale, J. Love et al., “Gemma:
+Open models based on gemini research and technology,” arXiv
+preprint arXiv:2403.08295, 2024.
+[36]
+H. Touvron, L. Martin, K. Stone, P. Albert, A. Almahairi,
+Y. Babaei, N. Bashlykov, S. Batra, P. Bhargava, S. Bhosale et al.,
+“Llama 2: Open foundation and fine-tuned chat models,” arXiv
+preprint arXiv:2307.09288, 2023.
+[37]
+A. Gu and T. Dao, “Mamba: Linear-time sequence modeling with
+selective state spaces,” in First Conference on Language Modeling,
+2024.
+[38]
+J. Ho, A. Jain, and P. Abbeel, “Denoising diffusion probabilistic
+models,” Advances in neural information processing systems, vol. 33,
+pp. 6840–6851, 2020.
+[39]
+W. Peebles and S. Xie, “Scalable diffusion models with trans-
+formers,” in Proceedings of the IEEE/CVF international conference on
+computer vision, 2023, pp. 4195–4205.
+[40]
+Y. Lipman, R. T. Chen, H. Ben-Hamu, M. Nickel, and M. Le,
+“Flow matching for generative modeling,” in The Eleventh Inter-
+national Conference on Learning Representations, 2023.
+[41]
+A. O’Neill, A. Rehman, A. Maddukuri, A. Gupta, A. Padalkar,
+A. Lee, A. Pooley, A. Gupta, A. Mandlekar, A. Jain et al., “Open
+x-embodiment: Robotic learning datasets and rt-x models: Open
+x-embodiment collaboration 0,” in 2024 IEEE International Confer-
+ence on Robotics and Automation (ICRA).
+IEEE, 2024, pp. 6892–
+6903.
+[42]
+S. Fan, Q. Yang, Y. Liu, K. Wu, Z. Che, Q. Liu, and M. Wan,
+“Diffusion trajectory-guided policy for long-horizon robot ma-
+nipulation,” IEEE Robotics and Automation Letters, 2025.
+[43]
+S. Ye, J. Jang, B. Jeon, S. J. Joo, J. Yang, B. Peng, A. Mandlekar,
+R. Tan, Y.-W. Chao, B. Y. Lin et al., “Latent action pretraining
+from videos,” in The Thirteenth International Conference on Learning
+Representations, 2025.
+[44]
+J. Zhang, Y. Guo, X. Chen, Y.-J. Wang, Y. Hu, C. Shi, and
+J. Chen, “Hirt: Enhancing robotic control with hierarchical robot
+transformers,” in Conference on Robot Learning.
+PMLR, 2025, pp.
+933–946.
+[45]
+J. Wen, Y. Zhu, J. Li, M. Zhu, Z. Tang, K. Wu, Z. Xu, N. Liu,
+R. Cheng, C. Shen et al., “Tinyvla: Towards fast, data-efficient
+vision-language-action models for robotic manipulation,” IEEE
+Robotics and Automation Letters, 2025.
+[46]
+E. J. Hu, Y. Shen, P. Wallis, Z. Allen-Zhu, Y. Li, S. Wang, L. Wang,
+W. Chen et al., “Lora: Low-rank adaptation of large language
+models.” ICLR, vol. 1, no. 2, p. 3, 2022.
+[47]
+G. Luo, Y. Zhou, M. Huang, T. Ren, X. Sun, and R. Ji, “Moil:
+Momentum imitation learning for efficient vision-language adap-
+tation,” IEEE Transactions on Pattern Analysis and Machine Intelli-
+gence, 2024.
+[48]
+J. Yu, Z. Huang, Y. Zhuge, L. Zhang, P. Hu, D. Wang, H. Lu,
+and Y. He, “Moe-adapters++: Towards more efficient contin-
+ual learning of vision-language models via dynamic mixture-
+of-experts adapters,” IEEE Transactions on Pattern Analysis and
+Machine Intelligence, 2025.
+[49]
+J. Zhang, J. Huang, S. Jin, and S. Lu, “Vision-language models for
+vision tasks: A survey,” IEEE transactions on pattern analysis and
+machine intelligence, vol. 46, no. 8, pp. 5625–5644, 2024.
+[50]
+L. Xu, H. Xie, S. J. Qin, X. Tao, and F. L. Wang, “Parameter-
+efficient fine-tuning methods for pretrained language models:
+A critical review and assessment,” IEEE Transactions on Pattern
+Analysis and Machine Intelligence, 2026.
+[51]
+H. Zhang, P. Zeng, L. Cao, W. Lai, J. Li, D. Peng, Y. Bin, X. Wang,
+J. Zhang, J. Song et al., “A survey on post-training of multimodal
+large language models,” 2026.
+[52]
+H. R. Walke, K. Black, T. Z. Zhao, Q. Vuong, C. Zheng, P. Hansen-
+Estruch, A. W. He, V. Myers, M. J. Kim, M. Du et al., “Bridgedata
+v2: A dataset for robot learning at scale,” in Conference on Robot
+Learning.
+PMLR, 2023, pp. 1723–1736.
+[53]
+A. Khazatsky, K. Pertsch, S. Nair, A. Balakrishna, S. Dasari,
+S. Karamcheti, S. Nasiriany, M. K. Srirama, L. Y. Chen, K. El-
+lis et al., “Droid: A large-scale in-the-wild robot manipulation
+dataset,” in RSS 2024 Workshop: Data Generation for Robotics, 2024.
+[54]
+S. James, Z. Ma, D. R. Arrojo, and A. J. Davison, “Rlbench:
+The robot learning benchmark & learning environment,” IEEE
+Robotics and Automation Letters, vol. 5, no. 2, pp. 3019–3026, 2020.
+[55]
+S. Nasiriany, A. Maddukuri, L. Zhang, A. Parikh, A. Lo, A. Joshi,
+A. Mandlekar, and Y. Zhu, “Robocasa: Large-scale simulation of
+everyday tasks for generalist robots,” in RSS 2024 Workshop: Data
+Generation for Robotics, 2024.
+[56]
+Y. Wang, Z. Xian, F. Chen, T.-H. Wang, Y. Wang, K. Fragkiadaki,
+Z. Erickson, D. Held, and C. Gan, “Robogen: towards unleashing
+infinite data for automated robot learning via generative simula-
+tion,” in Proceedings of the 41st International Conference on Machine
+Learning, 2024, pp. 51 936–51 983.
+[57]
+B. Liu, Y. Zhu, C. Gao, Y. Feng, Q. Liu, Y. Zhu, and P. Stone,
+“Libero: Benchmarking knowledge transfer for lifelong robot
+learning,” Advances in Neural Information Processing Systems,
+vol. 36, pp. 44 776–44 791, 2023.
+[58]
+L. X. Shi, M. R. Equi, L. Ke, K. Pertsch, Q. Vuong, J. Tanner,
+A. Walling, H. Wang, N. Fusai, A. Li-Bell et al., “Hi robot: Open-
+ended instruction following with hierarchical vision-language-
+action models,” in Forty-second International Conference on Machine
+Learning, 2025.
+[59]
+D. Driess, F. Xia, M. S. Sajjadi, C. Lynch, A. Chowdhery, B. Ichter,
+A. Wahid, J. Tompson, Q. Vuong, T. Yu et al., “Palm-e: An em-
+
+
+JOURNAL OF LATEX CLASS FILES, VOL. 14, NO. 8, AUGUST 2021
+17
+bodied multimodal language model,” in International Conference
+on Machine Learning.
+PMLR, 2023, pp. 8469–8488.
+[60]
+X. Chen, J. Djolonga, P. Padlewski, B. Mustafa, S. Changpinyo,
+J. Wu, C. R. Ruiz, S. Goodman, X. Wang, Y. Tay et al., “Pali-x:
+On scaling up a multilingual vision and language model,” arXiv
+preprint arXiv:2305.18565, 2023.
+[61]
+S. Xu, Y. Wang, C. Xia, D. Zhu, T. Huang, and C. Xu, “Vla-cache:
+Efficient vision-language-action manipulation via adaptive to-
+ken caching,” Advances in Neural Information Processing Systems,
+vol. 38, pp. 164 448–164 473, 2026.
+[62]
+H. Wang, J. Xu, J. Pan, Y. Zhou, and G. Dai, “Specprune-vla: Ac-
+celerating vision-language-action models via action-aware self-
+speculative pruning,” arXiv preprint arXiv:2509.05614, 2025.
+[63]
+Y. Guo, Y. Ma, H. Sun, Z. Guan, S. Di, J. Long, W. Xu, X. Bai,
+W. Huang, Y. Guo et al., “Thousand-gpu large-scale training and
+optimization recipe for ai-native cloud embodied intelligence
+infrastructure,” arXiv preprint arXiv:2603.11101, 2026.
+[64]
+S. Yang, H. Li, B. Wang, Y. Chen, Y. Tian, T. Wang, H. Wang,
+F. Zhao, Y. Liao, and J. Pang, “Vision-language-action instruc-
+tion tuning: From understanding to manipulation,” in Interna-
+tional Conference on Learning Representations, vol. 2026, 2026, pp.
+152 896–152 943.
+[65]
+W. Wu, F. Lu, Y. Wang, S. Yang, S. Liu, F. Wang, Q. Zhu, H. Sun,
+Y. Wang, S. Ma et al., “A pragmatic vla foundation model,” arXiv
+preprint arXiv:2601.18692, 2026.
+[66]
+Y. Tian, Y. Yang, Y. Xie, Z. Cai, X. Shi, N. Gao, H. Liu, X. Jiang,
+Z. Qiu, F. Yuan et al., “Interndata-a1: Pioneering high-fidelity syn-
+thetic data for pre-training generalist policy,” in Proceedings of the
+IEEE/CVF Conference on Computer Vision and Pattern Recognition,
+2026, pp. 976–985.
+[67]
+R. A. Jacobs, M. I. Jordan, S. J. Nowlan, and G. E. Hinton,
+“Adaptive mixtures of local experts,” Neural computation, vol. 3,
+no. 1, pp. 79–87, 1991.
+[68]
+A. Vaswani, N. Shazeer, N. Parmar, J. Uszkoreit, L. Jones, A. N.
+Gomez, Ł. Kaiser, and I. Polosukhin, “Attention is all you need,”
+Advances in neural information processing systems, vol. 30, 2017.
+[69]
+I. Leal, K. Choromanski, D. Jain, A. Dubey, J. Varley, M. Ryoo,
+Y. Lu, F. Liu, V. Sindhwani, Q. Vuong et al., “Sara-rt: Scaling
+up robotics transformers with self-adaptive robust attention,”
+in 2024 IEEE International Conference on Robotics and Automation
+(ICRA).
+IEEE, 2024, pp. 6920–6927.
+[70]
+Y. Fan, S. Bai, X. Tong, P. Ding, Y. Zhu, H. Lu, F. Dai, W. Zhao,
+Y. Liu, S. Huang et al., “Long-vla: Unleashing long-horizon capa-
+bility of vision language action model for robot manipulation,”
+in 9th Annual Conference on Robot Learning, 2025.
+[71]
+J. Wen, M. Zhu, J. Liu, Z. Liu, Y. Yang, L. Zhang, S. Zhang, Y. Zhu,
+and Y. Xu, “dvla: Diffusion vision-language-action model with
+multimodal chain-of-thought,” arXiv preprint arXiv:2509.25681,
+2025.
+[72]
+J. Koo, T. Cho, H. Kang, E. Pyo, T. G. Oh, T. Kim, and A. J. Choi,
+“Retovla: Reusing register tokens for spatial reasoning in vision-
+language-action models,” arXiv preprint arXiv:2509.21243, 2025.
+[73]
+W. Xu and L. Zhuang, “Kv-efficient vla: A method of speed up
+vision language model with rnn-gated chunked kv cache,” arXiv
+preprint arXiv:2509.21354, 2025.
+[74]
+X. Ma, Z. Yuan, Z. Zhang, K. Shi, L. Sun, and Y. Ye, “Blurr:
+A boosted low-resource inference for vision-language-action
+model,” in Companion Proceedings of the ACM Web Conference 2026,
+2026, pp. 225–228.
+[75]
+Y. Guo and B. Liu, “Reflex: Real-time vla control through stream-
+ing inference,” arXiv preprint arXiv:2607.14695, 2026.
+[76]
+S. Wang, L. Wang, S. Zhou, J. Tian, J. Li, H. Sun, and W. Tang,
+“Flowram: Grounding flow matching policy with region-aware
+mamba framework for robotic manipulation,” in Proceedings of
+the Computer Vision and Pattern Recognition Conference, 2025, pp.
+12 176–12 186.
+[77]
+W. Song, J. Chen, P. Ding, H. Zhao, W. Zhao, Z. Zhong, Z. Ge,
+Z. Li, D. Wang, L. Wang et al., “Pd-vla: Accelerating vision-
+language-action model integrated with action chunking via par-
+allel decoding,” in 2025 IEEE/RSJ International Conference on Intel-
+ligent Robots and Systems (IROS).
+IEEE, 2025, pp. 13 162–13 169.
+[78]
+J. Liu, H. Chen, P. An, Z. Liu, R. Zhang, C. Gu, X. Li, Z. Guo,
+S. Chen, M. Liu et al., “Hybridvla: Collaborative diffusion and
+autoregression in a unified vision-language-action model,” arXiv
+preprint arXiv:2503.10631, 2025.
+[79]
+Y. Su, N. Liu, D. Chen, Z. Zhao, K. Wu, M. Li, Z. Xu, Z. Che, and
+J. Tang, “Freqpolicy: Efficient flow-based visuomotor policy via
+frequency consistency,” Advances in Neural Information Processing
+Systems, vol. 38, pp. 27 769–27 797, 2026.
+[80]
+W. Song, J. Chen, P. Ding, Y. Huang, H. Zhao, D. Wang, and H. Li,
+“Ceed-vla: Consistency vision-language-action model with early-
+exit decoding,” arXiv preprint arXiv:2506.13725, 2025.
+[81]
+X. Chi, K. Ge, J. Liu, S. Zhou, P. Jia, Z. He, Y. Liu, T. Li, L. Han,
+S. Han et al., “Mind: Learning a dual-system world model for
+real-time planning and implicit risk analysis,” arXiv preprint
+arXiv:2506.18897, 2025.
+[82]
+Y. Wang, H. Zhu, M. Liu, J. Yang, H.-S. Fang, and T. He, “Vq-
+vla: Improving vision-language-action models via scaling vector-
+quantized action tokenizers,” in Proceedings of the IEEE/CVF In-
+ternational Conference on Computer Vision, 2025, pp. 11 089–11 099.
+[83]
+S. Wang, R. Yu, Z. Yuan, C. Yu, F. Gao, Y. Wang, and D. F. Wong,
+“Spec-vla: speculative decoding for vision-language-action mod-
+els with relaxed acceptance,” in Proceedings of the 2025 Conference
+on Empirical Methods in Natural Language Processing, 2025, pp.
+26 916–26 928.
+[84]
+W. Zheng, B. Li, B. Xu, E. Feng, J. Gu, and H. Chen, “Leveraging
+os-level primitives for robotic action management,” arXiv preprint
+arXiv:2508.10259, 2025.
+[85]
+D. Tarasov, A. Nikulin, I. Zisman, A. Klepach, L. Nikita, A. Pol-
+ubarov, A. Derevyagin, and V. Kurenkov, “Nina: Normalizing
+flows in action. training vla models with normalizing flows,”
+in NeurIPS 2025 Workshop on Embodied World Models for Decision
+Making, 2025.
+[86]
+Z. Liang, Y. Li, T. Yang, C. Wu, S. Mao, L. Pei, X. Yang, J. Pang,
+Y. Mu, and P. Luo, “Discrete diffusion vla: Bringing discrete
+diffusion to action decoding in vision-language-action policies,”
+arXiv preprint arXiv:2508.20072, 2025.
+[87]
+G.-C. Kang, J. Kim, K. Shim, J. K. Lee, and B.-T. Zhang, “Clip-
+rt: Learning language-conditioned robotic policies from natural
+language supervision,” arXiv preprint arXiv:2411.00508, 2024.
+[88]
+M. Samson, B. Muraccioli, and F. Kanehiro, “Scalable, training-
+free visual language robotics: a modular multi-model framework
+for consumer-grade gpus,” in 2025 IEEE/SICE International Sym-
+posium on System Integration (SII).
+IEEE, 2025, pp. 193–198.
+[89]
+C.-Y. Hung, Q. Sun, P. Hong, A. Zadeh, C. Li, U. Tan, N. Ma-
+jumder, S. Poria et al., “Nora: A small open-sourced generalist
+vision language action model for embodied tasks,” arXiv preprint
+arXiv:2504.19854, 2025.
+[90]
+Y. Li, Y. Meng, Z. Sun, K. Ji, C. Tang, J. Fan, X. Ma, S.-T. Xia,
+Z. Wang, and W. Zhu, “Sp-vla: A joint model scheduling and
+token pruning approach for vla model acceleration,” in The Four-
+teenth International Conference on Learning Representations, 2025.
+[91]
+P. Budzianowski, W. Maa, M. Freed, J. Mo, W. Hsiao, A. Xie,
+T. Młoduchowski, V. Tipnis, and B. Bolte, “Edgevla: Efficient
+vision-language-action models,” arXiv preprint arXiv:2507.14049,
+2025.
+[92]
+S. Belkhale and D. Sadigh, “Minivla: A better vla with a
+smaller footprint,” 2024. [Online]. Available: https://github.
+com/Stanford-ILIAD/openvla-mini
+[93]
+W. Song, H. Zhao, P. Ding, C. Cui, S. Lyu, Y. Fan, and D. Wang,
+“Germ: A generalist robotic model with mixture-of-experts for
+quadruped robot,” in 2024 IEEE/RSJ International Conference on
+Intelligent Robots and Systems (IROS).
+IEEE, 2024, pp. 11 879–
+11 886.
+[94]
+C. Miao, T. Chang, M. Wu, H. Xu, C. Li, M. Li, and X. Wang, “Fed-
+vla: Federated vision-language-action learning with dual gating
+mixture-of-experts for robotic manipulation,” in Proceedings of the
+IEEE/CVF International Conference on Computer Vision, 2025, pp.
+6904–6913.
+[95]
+Y. Bai, Z. Wang, Y. Liu, K. Luo, Y. Wen, M. Dai, W. Chen, Z. Chen,
+L. Liu, G. Li et al., “Learning to see and act: Task-aware virtual
+view exploration for robotic manipulation,” in Proceedings of the
+IEEE/CVF Conference on Computer Vision and Pattern Recognition,
+2026, pp. 13 386–13 396.
+[96]
+Q. Bu, H. Li, L. Chen, J. Cai, J. Zeng, H. Cui, M. Yao, and Y. Qiao,
+“Towards synergistic, generalized, and efficient dual-system for
+robotic manipulation,” arXiv preprint arXiv:2410.08001, 2024.
+[97]
+B. Han, J. Kim, and J. Jang, “A dual process vla: Efficient robotic
+manipulation leveraging vlm,” arXiv preprint arXiv:2410.15549,
+2024.
+[98]
+Y. Li, Y. Deng, J. Zhang, J. Jang, M. Memmel, C. R. Garrett,
+F. Ramos, D. Fox, A. Li, A. Gupta et al., “Hamster: Hierarchical
+action models for open-world robot manipulation,” in The Thir-
+teenth International Conference on Learning Representations, 2025.
+
+
+JOURNAL OF LATEX CLASS FILES, VOL. 14, NO. 8, AUGUST 2021
+18
+[99]
+H. Chen, J. Liu, C. Gu, Z. Liu, R. Zhang, X. Li, X. He, Y. Guo,
+C.-W. Fu, S. Zhang et al., “Fast-in-slow: a dual-system vla model
+unifying fast manipulation within slow reasoning,” Advances in
+Neural Information Processing Systems, vol. 38, pp. 98 049–98 083,
+2026.
+[100] Y. Chen, Y. Han, Y. Huang, and X. Li, “Rlrc: Reinforcement
+learning-based recovery for compressed vision-language-action
+models,” IEEE Robotics and Automation Letters, 2026.
+[101] M. Reuss, H. Zhou, M. Rühle, Ö. E. Ya˘gmurlu, F. Otto, and
+R. Lioutikov, “Flower: Democratizing generalist robot policies
+with efficient vision-language-flow models,” in Conference on
+Robot Learning.
+PMLR, 2025, pp. 3736–3761.
+[102] S. Park, H. Kim, W. Jeon, J. Yang, B. Jeon, Y. Oh, and
+J. Choi, “Quantization-aware imitation-learning for resource-
+efficient robotic control,” arXiv preprint arXiv:2412.01034, 2024.
+[103] S. Park, H. Kim, S. Kim, W. Jeon, J. Yang, B. Jeon, Y. Oh, and
+J. Choi, “Saliency-aware quantized imitation learning for efficient
+robotic control,” in Proceedings of the IEEE/CVF International Con-
+ference on Computer Vision, 2025, pp. 13 140–13 150.
+[104] H. Wang, C. Xiong, R. Wang, and X. Chen, “Bitvla: 1-bit
+vision-language-action models for robotics manipulation,” arXiv
+preprint arXiv:2506.07530, 2025.
+[105] H. Fang, Y. Liu, Y. Du, L. Du, and H. Yang, “Sqap-vla: A synergis-
+tic quantization-aware pruning framework for high-performance
+vision-language-action models,” arXiv preprint arXiv:2509.09090,
+2025.
+[106] X. Tan, Y. Yang, P. Ye, J. Zheng, B. Bai, X. Wang, J. Hao, and
+T. Chen, “Think twice, act once: Token-aware compression and
+action reuse for efficient inference in vision-language-action mod-
+els,” arXiv preprint arXiv:2505.21200, 2025.
+[107] Z. Duan, Y. Zhang, S. Geng, G. Liu, J. Boedecker, and C. X.
+Lu, “Fast ecot: Efficient embodied chain-of-thought via thoughts
+reuse,” arXiv preprint arXiv:2506.07639, 2025.
+[108] H. Li, S. Yang, Y. Chen, X. Chen, X. Yang, Y. Tian, H. Wang,
+T. Wang, D. Lin, F. Zhao et al., “Towards efficient and robust
+manipulation via multi-frame vision-language-action modeling,”
+in Proceedings of the AAAI Conference on Artificial Intelligence,
+vol. 40, no. 22, 2026, pp. 18 388–18 396.
+[109] J. Lin, A. Taherin, A. Akbari, A. Akbari, L. Lu, G. Chen, T. Padir,
+X. Yang, W. Chen, Y. Li et al., “Vote: Vision-language-action
+optimization with trajectory ensemble voting,” arXiv preprint
+arXiv:2507.05116, 2025.
+[110] W. Li, R. Zhang, R. Shao, J. He, and L. Nie, “Cogvla: Cognition-
+aligned vision-language-action models via instruction-driven
+routing & sparsification,” Advances in neural information processing
+systems, vol. 38, pp. 137 646–137 675, 2026.
+[111] T. Jiang, X. Jiang, Y. Ma, X. Wen, B. Li, K. Zhan, P. Jia, Y. Liu,
+S. Sun, and X. Lang, “The better you learn, the smarter you
+prune: Towards efficient vision-language-action models via dif-
+ferentiable token pruning,” arXiv preprint arXiv:2509.12594, 2025.
+[112] X. Pei, Y. Chen, S. Xu, Y. Wang, Y. Shi, and C. Xu, “Action-aware
+dynamic pruning for efficient vision-language-action manipula-
+tion,” in International Conference on Learning Representations, vol.
+2026, 2026, pp. 10 832–10 851.
+[113] R. Bendikas, D. Dijkman, M. Peschl, S. Haresh, and P. Mazzaglia,
+“Focusing on what matters: Object-agent-centric tokenization for
+vision language action models,” in 9th Annual Conference on Robot
+Learning, 2025.
+[114] W. Li, R. Zhang, R. Shao, Z. Fang, K. Zhou, Z. Tian, and L. Nie,
+“Semanticvla: Semantic-aligned sparsification and enhancement
+for efficient robotic manipulation,” in Proceedings of the AAAI
+Conference on Artificial Intelligence, vol. 40, no. 22, 2026, pp. 18 397–
+18 405.
+[115] Z. Wang, Z. Lin, R. Li, Y. Zhang, X. Yang, S. Mi, and X.-S.
+Wei, “Open-loop planning, closed-loop verification: Speculative
+verification for vla,” arXiv preprint arXiv:2604.02965, 2026.
+[116] T. Lin, Y. Zhong, Y. Du, J. Zhang, J. Liu, Y. Chen, E. Gu, Z. Liu,
+H. Cai, Y. Zou et al., “Evo-1: Lightweight vision-language-action
+model with preserved semantic alignment,” in Proceedings of the
+IEEE/CVF conference on computer vision and pattern recognition,
+2026, pp. 13 397–13 406.
+[117] H. Xie, B. Wen, J. Zheng, Z. Chen, F. Hong, H. Diao, and Z. Liu,
+“Dynamicvla: A vision-language-action model for dynamic ob-
+ject manipulation,” arXiv preprint arXiv:2601.22153, 2026.
+[118] J. Wen, M. Zhu, Y. Zhu, Z. Tang, J. Li, Z. Zhou, C. Li, X. Liu,
+Y. Peng, C. Shen et al., “Diffusion-vla: Generalizable and inter-
+pretable robot foundation model via self-generated reasoning,”
+arXiv preprint arXiv:2412.03293, 2024.
+[119] J. Williams, K. D. Gupta, R. George, and M. Sarkar, “Lite vla: Effi-
+cient vision-language-action control on cpu-bound edge robots,”
+in 2026 IEEE International Conference on Pervasive Computing and
+Communications Workshops and other Affiliated Events (PerCom
+Workshops).
+IEEE, 2026, pp. 530–533.
+[120] P. C. Wason and J. S. B. Evans, “Dual processes in reasoning?”
+Cognition, vol. 3, no. 2, pp. 141–154, 1974.
+[121] D. Kahneman, Thinking, fast and slow.
+macmillan, 2011.
+[122] T. Zou, H. Zeng, Y. Nong, Y. Li, K. Liu, H. Yang, X. Ling,
+X. Li, and L. Ma, “Asynchronous fast-slow vision-language-
+action policies for whole-body robotic manipulation,” arXiv
+preprint arXiv:2512.20188, 2025.
+[123] S. Yan, G. Wang, Q. Liu, W. Meng, J. Yang, C. Yao, F. Feng,
+X. Ma, Y. Zhao, and Y. Han, “Acting while understanding:
+Asynchronous semantic-action decoupling for real-time vision-
+language-action models,” arXiv preprint arXiv:2606.15285, 2026.
+[124] L. Sun, Z. Guan, C. Wang, Z. Chen, J. Yu, Z. Li, B. He, T. Sun,
+J. Cao, and L. Liu, “Unifs: Unified fast-to-slow hierarchical
+architecture for vision-language-action models,” arXiv preprint
+arXiv:2606.22794, 2026.
+[125] Y. Wu, H. Wang, Z. Chen, J. Pang, and D. Xu, “On-device
+diffusion transformer policy for efficient robot manipulation,” in
+Proceedings of the IEEE/CVF International Conference on Computer
+Vision, 2025, pp. 14 073–14 083.
+[126] Y. Yue, Y. Wang, B. Kang, Y. Han, S. Wang, S. Song, J. Feng,
+and G. Huang, “Deer-vla: Dynamic inference of multimodal large
+language models for efficient robot execution,” Advances in Neural
+Information Processing Systems, vol. 37, pp. 56 619–56 643, 2024.
+[127] Z. Yang, Y. Qi, T. Xie, B. Yu, S. Liu, and M. Li, “Dysl-vla:
+Efficient vision-language-action model inference via dynamic-
+static layer-skipping for robot manipulation,” arXiv preprint
+arXiv:2602.22896, 2026.
+[128] Y. Xu, Y. Yang, Z. Fan, Y. Liu, Y. Li, B. Li, and Z. Zhang, “Qvla:
+Not all channels are equal in vision-language-action model’s
+quantization,” arXiv preprint arXiv:2602.03782, 2026.
+[129] J. Zhang, Y. Hsieh, Z. Wan, H. Lin, X. Wang, Z. Wang,
+Y. Lei, and M. Zhang, “Quantvla: Scale-calibrated post-training
+quantization for vision-language-action models,” arXiv preprint
+arXiv:2602.20309, 2026.
+[130] J. Gao, F. Ye, J. Zhang, and W. Qian, “Compressor-vla: Instruction-
+guided visual token compression for efficient robotic manipula-
+tion,” arXiv preprint arXiv:2511.18950, 2025.
+[131] Z. Liu, Y. Chen, H. Cai, T. Lin, S. Yang, Z. Liu, and B. Zhao,
+“Bridging the semantic-action gap in visual token pruning for
+efficient vla inference,” arXiv preprint arXiv:2511.16449, 2025.
+[132] Y. Ye, J. Ma, J. Cen, and Z. Lu, “Token expand-merge: Training-
+free token compression for vision-language-action models,” IEEE
+Robotics and Automation Letters, 2026.
+[133] W. Qiu, H. Lei, T. Huang, and R. Ying, “Efficient long-horizon
+vision-language-action models via static-dynamic disentangle-
+ment,” arXiv preprint arXiv:2602.03983, 2026.
+[134] Q. Bu, Y. Yang, J. Cai, S. Gao, G. Ren, M. Yao, P. Luo, and
+H. Li, “Univla: Learning to act anywhere with task-centric latent
+actions,” arXiv preprint arXiv:2505.06111, 2025.
+[135] B. Tharwat, Y. Nasser, A. Abouzeid, and I. Reid, “Latent
+action pretraining through world modeling,” arXiv preprint
+arXiv:2509.18428, 2025.
+[136] R. Yang, Q. Yu, Y. Wu, R. Yan, B. Li, A.-C. Cheng, X. Zou, Y. Fang,
+X. Cheng, R.-Z. Qiu et al., “Egovla: Learning vision-language-
+action models from egocentric human videos,” arXiv preprint
+arXiv:2507.12440, 2025.
+[137] H. Luo, Y. Feng, W. Zhang, S. Zheng, Y. Wang, H. Yuan,
+J. Liu, C. Xu, Q. Jin, and Z. Lu, “Being-h0: vision-language-
+action pretraining from large-scale human videos,” arXiv preprint
+arXiv:2507.15597, 2025.
+[138] Y. Jiang, S. Huang, S. Xue, Y. Zhao, J. Cen, S. Leng, K. Li,
+J. Guo, K. Wang, M. Chen et al., “Rynnvla-001: Using human
+demonstrations to improve robot manipulation,” arXiv preprint
+arXiv:2509.15212, 2025.
+[139] Y. Wang, X. Li, W. Wang, J. Zhang, Y. Li, Y. Chen, X. Wang, and
+Z. Zhang, “Unified vision-language-action model,” in Interna-
+tional Conference on Learning Representations, vol. 2026, 2026, pp.
+80 929–80 944.
+[140] S. Deng, M. Yan, S. Wei, H. Ma, Y. Yang, J. Chen, Z. Zhang,
+T. Yang, X. Zhang, H. Cui et al., “Graspvla: a grasping founda-
+
+
+JOURNAL OF LATEX CLASS FILES, VOL. 14, NO. 8, AUGUST 2021
+19
+tion model pre-trained on billion-scale synthetic action data,” in
+Conference on Robot Learning.
+PMLR, 2025, pp. 1004–1029.
+[141] H. Tan, Y. Feng, X. Mao, S. Huang, G. Liu, Z. Hao, H. Su, and
+J. Zhu, “Anypos: Automated task-agnostic actions for bimanual
+manipulation,” arXiv preprint arXiv:2507.12768, 2025.
+[142] H. Im, E. Jeong, A. Kolobov, J. Fu, and Y. Lee, “Twinvla: Data-
+efficient bimanual manipulation with twin single-arm vision-
+language-action models,” in International Conference on Learning
+Representations, vol. 2026, 2026, pp. 61 969–61 995.
+[143] J. Jiang, J. Zhang, Z. Yin, R. Chen, S. Wang, Z. Yu, P. Zeng, X. Cao,
+X. Wang, J. Song et al., “Wsa _1: a 3d-centric world-spatial-
+action model for generalizable robot control,” arXiv preprint
+arXiv:2607.03941, 2026.
+[144] A. Van Den Oord, O. Vinyals et al., “Neural discrete representa-
+tion learning,” Advances in neural information processing systems,
+vol. 30, 2017.
+[145] Y. Zhang, K. Ji, Y. Zou, R. Xu, F. Zheng, and L. Cheng, “Invertible
+neural network adapter for one-step flow matching in robot
+manipulation,” arXiv preprint arXiv:2606.19194, 2026.
+[146] Y. Wang, P. Ding, L. Li, C. Cui, Z. Ge, X. Tong, W. Song, H. Zhao,
+W. Zhao, P. Hou et al., “Vla-adapter: An effective paradigm for
+tiny-scale vision-language-action model,” in Proceedings of the
+AAAI conference on artificial intelligence, vol. 40, no. 22, 2026, pp.
+18 638–18 646.
+[147] M. Argus, J. Bratuli´c, H. Masnavi, M. Velikanov, N. Heppert,
+A. Valada, and T. Brox, “cvla: Towards efficient camera-space
+vlas,” in CoRL 2025 Workshop RemembeRL, 2025.
+[148] Y. Dai, A. Keyser, and D. P. Losey, “Prepare before you act:
+Learning from humans to rearrange initial states,” arXiv preprint
+arXiv:2509.18043, 2025.
+[149] P. Ding, J. Ma, X. Tong, B. Zou, X. Luo, Y. Fan, T. Wang, H. Lu,
+P. Mo, J. Liu et al., “Humanoid-vla: Towards universal humanoid
+control with visual integration,” arXiv preprint arXiv:2502.14795,
+2025.
+[150] D. Li, B. Peng, C. Li, N. Qiao, Q. Zheng, L. Sun, Y. Qin, B. Li,
+Y. Luan, B. Wu et al., “An atomic skill library construction
+method for data-efficient embodied manipulation,” arXiv preprint
+arXiv:2501.15068, 2025.
+[151] Z. Wu, Y. Zhou, X. Xu, Z. Wang, and H. Yan, “Momanipvla:
+Transferring vision-language-action models for general mobile
+manipulation,” in Proceedings of the Computer Vision and Pattern
+Recognition Conference, 2025, pp. 1714–1723.
+[152] C. Cui, P. Ding, W. Song, S. Bai, X. Tong, Z. Ge, R. Suo, W. Zhou,
+Y. Liu, B. Jia et al., “Openhelix: A short survey, empirical analysis,
+and open-source dual-system vla model for robotic manipula-
+tion,” arXiv preprint arXiv:2505.03912, 2025.
+[153] P. Li, Y. Wu, Z. Xi, W. Li, Y. Huang, Z. Zhang, Y. Chen, J. Wang, S.-
+C. Zhu, T. Liu et al., “Controlvla: Few-shot object-centric adapta-
+tion for pre-trained vision-language-action models,” in Conference
+on Robot Learning.
+PMLR, 2025, pp. 1898–1913.
+[154] K. Sridhar, S. Dutta, D. Jayaraman, and I. Lee, “Ricl: Adding in-
+context adaptability to pre-trained vision-language-action mod-
+els,” in 9th Annual Conference on Robot Learning, 2025.
+[155] Y. Zhang, C. Wang, Y. Zhao, Y. Ge, Z. Sun, X. Li, C. Zhang, C. Bai,
+X. Li et al., “Align-then-steer: Adapting the vision-language
+action models through unified latent guidance,” in International
+Conference on Learning Representations, vol. 2026, 2026, pp. 14 717–
+14 749.
+[156] T. Jülg, W. Burgard, and F. Walter, “Refined policy distillation:
+From vla generalists to rl experts,” in 2025 IEEE/RSJ International
+Conference on Intelligent Robots and Systems (IROS).
+IEEE, 2025,
+pp. 11 677–11 684.
+[157] S. Tan, K. Dou, Y. Zhao, and P. Kraehenbuehl, “Interactive post-
+training for vision-language-action models,” in Workshop on Foun-
+dation Models Meet Embodied Agents at CVPR 2025, 2025.
+[158] G. Lu, W. Guo, C. Zhang, Y. Zhou, H. Jiang, Z. Gao, Y. Tang,
+and Z. Wang, “Vla-rl: Towards masterful and general robotic ma-
+nipulation with scalable reinforcement learning,” arXiv preprint
+arXiv:2505.18719, 2025.
+[159] D. Huang, Z. Fang, T. Zhang, Y. Li, L. Zhao, and C. Xia,
+“Co-rft: Efficient fine-tuning of vision-language-action models
+through chunked offline reinforcement learning,” arXiv preprint
+arXiv:2508.02219, 2025.
+[160] H. Zhang, S. Zhang, J. Jin, Q. Zeng, Y. Qiao, H. Lu, and D. Wang,
+“Balancing signal and variance: Adaptive offline rl post-training
+for vla flow models,” in Proceedings of the AAAI Conference on
+Artificial Intelligence, vol. 40, no. 22, 2026, pp. 18 755–18 763.
+[161] J. Xiao, Y. Yang, X. Chang, R. Chen, F. Xiong, M. Xu, W.-S. Zheng,
+and Q. Zhang, “Rehearsevla: Simulated post-training for vlas
+with physically-consistent world model,” in Proceedings of the
+IEEE/CVF Conference on Computer Vision and Pattern Recognition,
+2026, pp. 20 867–20 877.
+[162] J. Wen, Y. Zhu, J. Li, Z. Tang, C. Shen, and F. Feng, “Dexvla:
+Vision-language model with plug-in diffusion expert for general
+robot control,” in Conference on Robot Learning.
+PMLR, 2025, pp.
+3094–3114.
+[163] J. Zheng, T. Ma, Y. Fan, Z. Wang, S. Yang, and J. Liang, “Mo-
+tionwam: Towards foundation world action models for real-time
+humanoid loco-manipulation,” arXiv preprint arXiv:2606.09215,
+2026.
+[164] A. Y. A. Omaisan and I. S. Mohamed, “Towards accessible phys-
+ical ai: Lora-based fine-tuning of vla models for real-world robot
+control,” arXiv preprint arXiv:2512.11921, 2025.
+[165] D. Kim, M. Bae, U. Nam, G. Kim, S. Lee, K. Shim, and B. Shim,
+“Adaptive capacity allocation for vision language action fine-
+tuning,” arXiv preprint arXiv:2603.07404, 2026.
+[166] C. Xu, J. T. Springenberg, M. Equi, A. Amin, A. Esmail, S. Levine,
+and L. Ke, “Rl token: Bootstrapping online rl with vision-
+language-action models,” arXiv preprint arXiv:2604.23073, 2026.
+[167] P. Jin, Q. Wang, G. Sun, Z. Cai, P. He, and Y. You, “Dual-actor
+fine-tuning of vla models: A talk-and-tweak human-in-the-loop
+approach,” arXiv preprint arXiv:2509.13774, 2025.
+[168] Y. Chen, S. Tian, S. Liu, Y. Zhou, H. Li, and D. Zhao, “Conrft:
+A reinforced fine-tuning method for vla models via consistency
+policy,” arXiv preprint arXiv:2502.05450, 2025.
+[169] M. Nakamoto, S. Zhai, A. Singh, M. Sobol Mark, Y. Ma, C. Finn,
+A. Kumar, and S. Levine, “Cal-ql: Calibrated offline rl pre-
+training for efficient online fine-tuning,” Advances in Neural In-
+formation Processing Systems, vol. 36, pp. 62 244–62 269, 2023.
+[170] Y. Jiang, J. Lu, X. Qin, X. Chen, K. Wang, F. Gao, and
+L. Zhao, “Vla-gse: Boosting parameter-efficient fine-tuning in
+vla with generalized and specialized experts,” arXiv preprint
+arXiv:2605.06175, 2026.
+[171] Z. Zhong, H. Yan, J. Li, J. He, T. Zhang, and H. Li, “Vla-opd:
+Bridging offline sft and online rl for vision-language-action mod-
+els via on-policy distillation,” arXiv preprint arXiv:2603.26666,
+2026.
+[172] X. Yuan, Y. Ding, Y. Bin, W. Shao, J. Cai, J. Song, Y. Yang,
+and H. T. Shen, “More than one teacher: Adaptive multi-
+guidance policy optimization for diverse exploration,” arXiv
+preprint arXiv:2510.02227, 2025.
+[173] W. Wang, J. Song, C. Liu, J. Ma, S. Feng, J. Wang, Y. Jiang,
+K. Chen, S. Zhan, Y. Wang et al., “Genie centurion: Accelerating
+scalable real-world robot training with human rewind-and-refine
+guidance,” arXiv preprint arXiv:2505.18793, 2025.
+[174] Y. Fang, Y. Yang, X. Zhu, K. Zheng, G. Bertasius, D. Szafir, and
+M. Ding, “Rebot: Scaling robot learning with real-to-sim-to-real
+robotic video synthesis,” in 2025 IEEE/RSJ International Conference
+on Intelligent Robots and Systems (IROS).
+IEEE, 2025, pp. 11 351–
+11 358.
+[175] J. Yu, L. Fu, H. Huang, K. El-Refai, R. A. Ambrus, R. Cheng, M. Z.
+Irshad, and K. Goldberg, “Real2render2real: Scaling robot data
+without dynamics simulation or robot hardware,” in Conference
+on Robot Learning.
+PMLR, 2025, pp. 547–577.
+[176] C. Tai, Z. Zheng, H. Long, H. Wu, H. Xiang, Z. Long, J. Xiong,
+R. Shi, S. Zhang, G. Qiu et al., “Realmirror: A comprehensive,
+open-source vision-language-action platform for embodied ai,”
+arXiv preprint arXiv:2509.14687, 2025.
+[177] T. Yoshida, S. Kurita, T. Nishimura, and S. Mori, “Develop-
+ing vision-language-action model from egocentric videos,” arXiv
+preprint arXiv:2509.21986, 2025.
+[178] Z. Dong, X. Wang, Z. Zhu, Y. Wang, Y. Wang, Y. Zhou, B. Wang,
+C. Ni, R. Ouyang, W. Qin et al., “Emma: Generalizing real-world
+robot manipulation via generative visual transfer,” arXiv preprint
+arXiv:2509.22407, 2025.
+[179] R. Yang, H. Wei, R. Zhang, Z. Feng, X. Chen, T. Li, C. Zhang,
+L. Zhao, J. Bian, X. Su et al., “Beyond human demonstrations:
+Diffusion-based reinforcement learning to generate data for vla
+training,” arXiv preprint arXiv:2509.19752, 2025.
+[180] J. Xiao, Y. Yang, X. Chang, R. Chen, F. Xiong, M. Xu, W.-S.
+Zheng, and Q. Zhang, “World-env: Leveraging world model
+as a virtual environment for vla post-training,” arXiv preprint
+arXiv:2509.24948, 2025.
+
+
+JOURNAL OF LATEX CLASS FILES, VOL. 14, NO. 8, AUGUST 2021
+20
+[181] H. Li, P. Ding, R. Suo, Y. Wang, Z. Ge, D. Zang, K. Yu, M. Sun,
+H. Zhang, D. Wang et al., “Vla-rft: Vision-language-action rein-
+forcement fine-tuning with verified rewards in world simula-
+tors,” arXiv preprint arXiv:2510.00406, 2025.
+[182] W. Song, Z. Zhou, H. Zhao, J. Chen, P. Ding, H. Yan, Y. Huang,
+F. Tang, D. Wang, and H. Li, “Reconvla: Reconstructive vision-
+language-action model as effective robot perceiver,” in Proceed-
+ings of the AAAI Conference on Artificial Intelligence, vol. 40, no. 22,
+2026, pp. 18 549–18 557.
+[183] C. Nie, G. Wang, Z. Lie, and H. Wang, “Ermv: Editing 4d robotic
+multi-view images to enhance embodied agents,” arXiv preprint
+arXiv:2507.17462, 2025.
+[184] Simple AI, Y. Wei, J. Ma, J. Wang, W. Zhou, Y. Zuo, K. Rui, M. Li,
+J. Zhang, Z. Pan, X. Wang et al., “Hifi-umi: Learning deployable
+manipulation policies from high-fidelity umi data alone,” arXiv
+preprint arXiv:2607.25895, 2026.
+[185] Y. Zhang, Z. Gao, S. Li, L.-H. Chen, K. Liu, R. Cheng, X. Lin, J. Liu,
+Z. Li, J. Feng et al., “Robowheel: A data engine from real-world
+human demonstrations for cross-embodiment robotic learning,”
+in Proceedings of the IEEE/CVF Conference on Computer Vision and
+Pattern Recognition, 2026, pp. 6664–6674.
+[186] H. Li, I. Zhang, R. Ouyang, X. Wang, Z. Zhu, Z. Yang, Z. Zhang,
+B. Wang, C. Ni, W. Qin et al., “Mimicdreamer: Aligning human
+and robot demonstrations for scalable vla training,” arXiv preprint
+arXiv:2509.22199, 2025.
+[187] C. Hui, X. Huang, S. Xu, Y. Wang, S. You, F. Wang, T. Huang, and
+C. Xu, “Seeing realism from simulation: Efficient video transfer
+for vision-language-action data augmentation,” arXiv preprint
+arXiv:2605.02757, 2026.
+[188] Z. Wang, B. Wang, H. Zhang, T. Du, T. Chen, G. Sun, Y. He,
+Z. Shen, W. Ye, and A. Li, “Vision-language-action in robotics: A
+survey of datasets, benchmarks, and data engines,” Transactions
+on Machine Learning Research, 2026.
+[189] Z. Zhou, T. Cai, S. Zhao, Y. Zhang, Z. Huang, B. Zhou, and
+J. Ma, “Autovla: A vision-language-action model for end-to-end
+autonomous driving with adaptive reasoning and reinforcement
+fine-tuning,” Advances in Neural Information Processing Systems,
+vol. 38, pp. 27 920–27 956, 2026.
+[190] J. Zhang, M. Gagvani, C. Cui, J. Peng, R. Zhang, and Z. Wang,
+“Efficient
+and
+explainable
+end-to-end
+autonomous
+driving
+via masked vision-language-action diffusion,” arXiv preprint
+arXiv:2602.20577, 2026.
+[191] Y. Luo, F. Li, S. Xu, Z. Lai, L. Yang, Q. Chen, Z. Luo, Z. Xie,
+S. Jiang, J. Liu et al., “Adathinkdrive: Adaptive thinking via
+reinforcement learning for autonomous driving,” arXiv preprint
+arXiv:2509.13769, 2025.
+[192] A. Jiang, Y. Gao, Z. Sun, Y. Wang, J. Wang, J. Chai, Q. Cao,
+Y. Heng, H. Jiang, Y. Dong et al., “Diffvla: Vision-language guided
+diffusion planning for autonomous driving,” arXiv preprint
+arXiv:2505.19381, 2025.
+[193] R. Tu, A. Shukla, S. Yoo, X. Li, J. Li, J. Xie, H. Su, and Z. Tu, “Sg-
+vla: Learning spatially-grounded vision-language-action models
+for mobile manipulation,” arXiv preprint arXiv:2603.22760, 2026.
+[194] S. Li, Y. Chen, D. Li, S. Liu, D. Lan, Y. Liu, and Z. Pang, “Trans-
+ferring vision-language-action models to industry applications:
+Architectures, performance, and challenges,” in 2025 7th Interna-
+tional Conference on Industrial Artificial Intelligence (IAI).
+IEEE,
+2025, pp. 1–6.
+[195] C. Liu, S. Tian, X. Liang, and M. Zheng, “Self-vla: A skill
+enhanced agentic vision-language-action framework for contact-
+rich disassembly,” arXiv preprint arXiv:2603.11080, 2026.
+[196] T. Robotics, J. Kang, T. Park, J. An, S. M. Kimm, J. Kim, J. Pahk,
+B. Kim, J. Lee, N. Baek et al., “Habilis-β: A fast-motion and long-
+lasting on-device vision-language-action model,” arXiv preprint
+arXiv:2602.18813, 2026.
+[197] H. Zhang, P. Zeng, J. Zhang, J. Song, N. Sebe, H. T. Shen, and
+L. Gao, “Omnicharacter++: Towards comprehensive benchmark
+for realistic role-playing agents,” IEEE Transactions on Pattern
+Analysis and Machine Intelligence, 2026.
+[198] N. Sun, Y. Li, C. Wang, H. Li, and H. Liu, “Collabvla: Self-
+reflective vision-language-action model dreaming together with
+human,” arXiv preprint arXiv:2509.14889, 2025.
+8
+BIOGRAPHY SECTION
+Zhaoshu Yu is currently pursuing the Ph.D. degree in Computer Sci-
+ence and Technology at Tongji University, Shanghai, China. His research
+interests include vision-language-action models, embodied intelligence,
+and reinforcement learning.
+Bo Wang is currently a junior undergraduate student majoring in Com-
+puter Science and Technology at Tongji University, Shanghai, China.
+His research interests include vision-language-action models, embodied
+intelligence, and multimodal learning.
+Pengpeng Zeng received the B.E. degree from Xi’an University of
+Technology in 2016, and the M.E. and Ph.D. degrees from University of
+Electronic Science and Technology of China in 2019 and 2023, respec-
+tively. He is now a Researcher in Tongji University, China. His current
+research interests include visual understanding, machine learning, and
+reinforcement learning.
+Haonan Zhang is currently a Postdoctoral Researcher with the School
+of Computer Science and Technology, Tongji University, China. He ob-
+tained his Ph.D. degree from the University of Electronic Science and
+Technology of China in 2026. His research interests include multimodal
+learning, intelligent dialogue, and agent-based systems.
+Ji Zhang is an Assistant Professor with the School of Computing and
+Artificial Intelligence, Southwest Jiaotong University, China. He obtained
+his PhD degree from University of Electronic Science and Technology of
+China in 2024. His research interests include few-shot learning, transfer
+learning and robotics.
+Zheng Wang received the B.E. and Ph.D. degrees from Zhejiang Uni-
+versity, Hangzhou, China, in 2011 and 2017, respectively. He is currently
+with the School of Computer Science and Technology, Tongji University,
+Shanghai, China. His current research interests mainly focus on vision-
+language action, multimedia understanding, and computer vision.
+Lianli Gao is a professor with the School of Computer Science and
+Engineering, University of Electronic Science and Technology of China.
+She obtained her PhD degree in Information Technology from The
+University of Queensland (UQ), Australia, under the supervision of Prof.
+Jane Hunter and Prof. Michael Bruenig. Her research ranges from
+Semantic Web, Machine Learning, Deep Learning, Computer Vision
+(Images and Videos), NLP, Knowledge Reasoning, Knowledge and the
+related practical applications etc. Specifically, she is mainly focusing on
+integrating Natural Language for Visual Content Understanding. She
+has the winner of the IEEE Transactions on Multimedia 2020 Prize Paper
+Award, Best Student Paper Award in Australian Database Conference
+(2017, Australia), IEEE TCMC Rising Star Award 2020 and ALIBABA
+Academic Young Fellow. She is an Associate Editor of IEEE TMM.
+Jingkuan Song is a professor with the School of Computer Science and
+Technology, Tongji University, China. He joined Columbia University as
+a Postdoc Research Scientist (2016-2017), and University of Trento as
+a Research Fellow (2014-2016). He obtained his PhD degree in 2014
+from The University of Queensland (UQ), Australia. His research inter-
+est includes large-scale multimedia retrieval, LLMs and deep learning
+techniques. He was the winner of the Best Paper Award in ICPR (2016,
+Mexico), Best Student Paper Award in Australian Database Conference
+(2017, Australia), and Best Paper Honorable Mention Award (2017,
+Japan). He is an Associate Editor of IEEE TMM and ACM TOMM.
+Nicu Sebe is a professor with the Department of Information Engineer-
+ing and Computer Science, University of Trento, leading the research
+in the areas of multimedia information retrieval and human behavior
+understanding. He was the General CoChair of ACM Multimedia 2013
+and 2022, and the Program Chair of ACM Multimedia 2007 and 2011,
+ECCV 2016, ICCV 2017 and ICPR 2020. He is a fellow of the Interna-
+tional Association for Pattern Recognition (IAPr) and of the European
+Laboratory for Learning and Intelligent Systems (ELLIS).
+Heng Tao Shen is a professor with the School of Computer Science
+and Technology, Tongji University, China. He obtained his BSc with 1st
+class Honours and PhD from Department of Computer Science, Na-
+tional University of Singapore in 2000 and 2004 respectively. His current
+research interests include multimedia search, computer vision, artificial
+intelligence, and big data management. He has published 300+ peer-
+reviewed papers and received 7 best paper awards from international
+conferences, including the Best Paper Award from ACM Multimedia
+2017 and Best Paper Award-Honourable Mention from ACM SIGIR
+2017. He has served as General Co-chair for ACM Multimedia 2021 and
+TPC Co-Chair for ACM Multimedia 2015, and is an Associate Editor of
+ACM Trans. of Data Science (TDS), IEEE Trans. on Image Processing
+(TIP), IEEE Trans. on Multimedia (TMM), and IEEE Trans. on Knowledge
+and Data Engineering (TKDE). He is a Fellow of ACM/IEEE/OSA.

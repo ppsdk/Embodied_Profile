@@ -1,0 +1,3 @@
+scripts/*.sh text eol=lf
+archive/vla/literature-local/extracted/*.txt -diff
+*.pdf -diff

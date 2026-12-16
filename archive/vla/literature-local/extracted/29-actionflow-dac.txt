@@ -1,0 +1,981 @@
+ActionFlow: A Pipelined Action Acceleration for Vision Language
+Models on Edge
+Yuntao Dai1,2,†, Hang Gu1,2,†, Teng Wang1,2,∗, Qianyu Cheng1,2, Yifei Zheng1, Zhiyong Qiu3,
+Lei Gong1,2, Wenqi Lou1,2, Xuehai Zhou1,2
+1University of Science and Technology of China, Hefei, China
+2Suzhou Institute for Advanced Research, University of Science and Technology of China, Suzhou, China
+3IEIT SYSTEMS Co., Ltd., Beijing, China
+†Both authors contributed equally to this work ∗Corresponding author
+{frankd35,hanggu,qycheng,yiwaiii}@mail.ustc.edu.cn,{wangt635,leigong0203,louwenqi,xhzhou}@ustc.edu.cn
+qiuzhiyong@ieisystem.com
+Abstract
+Vision-Language-Action (VLA) models have emerged as a unified
+paradigm for robotic perception and control, enabling emergent
+generalization and long-horizon task execution. However, their
+deployment in dynamic, real-world environments is severely hin-
+dered by high inference latency. While smooth robotic interaction
+requires control frequencies of 20–30 Hz, current VLA models typi-
+cally operate at only 3–5 Hz on edge devices due to the memory-
+bound nature of autoregressive decoding. Existing optimizations
+often require extensive retraining or compromise model accuracy.
+To bridge this gap, we introduce ActionFlow, a system-level
+inference framework tailored for resource-constrained edge plat-
+forms. At the core of ActionFlow is a Cross-Request Pipelin-
+ing strategy, a novel scheduler that redefines VLA inference as a
+macro-pipeline of micro-requests. The strategy intelligently batches
+memory-bound Decode phases with compute-bound Prefill phases
+across continuous time steps to maximize hardware utilization.
+Furthermore, to support this scheduling, we propose a Cross-
+Request State Packed Forward operator and a Unified KV
+Ring Buffer, which fuse fragmented memory operations into
+efficient dense computations. Experimental results demonstrate
+that ActionFlow achieves a 2.55× improvement in FPS on the
+OpenVLA-7B model without retraining, enabling real-time dy-
+namic manipulation on edge hardware. Our work is available at
+https://github.com/Frankd35/Action-Flow.
+CCS Concepts
+• Computer systems organization →Robotics; • Computing
+methodologies →Artificial intelligence.
+Keywords
+VLA, Acceleration, Embodied Robot
+ACM Reference Format:
+Yuntao Dai1,2,†, Hang Gu1,2,†, Teng Wang1,2,∗, Qianyu Cheng1,2, Yifei Zheng1,
+Zhiyong Qiu3, Lei Gong1,2, Wenqi Lou1,2, Xuehai Zhou1,2. 2026. ActionFlow:
+A Pipelined Action Acceleration for Vision Language Models on Edge. In
+63rd ACM/IEEE Design Automation Conference (DAC ’26), July 26–29, 2026,
+Long Beach, CA, USA. ACM, New York, NY, USA, 7 pages. https://doi.org/10.
+1145/3770743.3804155
+This work is licensed under a Creative Commons Attribution-NonCommercial-
+NoDerivatives 4.0 International License.
+DAC ’26, Long Beach, CA, USA
+© 2026 Copyright held by the owner/author(s).
+ACM ISBN 979-8-4007-2254-7/2026/07
+https://doi.org/10.1145/3770743.3804155
+1
+Introduction
+Vision-Language-Action (VLA) models represent a paradigm shift
+in embodied intelligence, unifying visual perception, language in-
+structions, and action outputs within a single, end-to-end sequence
+modeling framework. By discarding the traditional, modular "sense-
+plan-act" pipeline, VLAs model the relationship between world
+states and future actions directly. [21] This approach has unlocked
+transformative capabilities. These models exhibit emergent general-
+ization to unseen objects and scenarios, comprehend complex and
+abstract natural language, and successfully execute long-horizon,
+multi-step tasks. These breakthroughs are actively driving explo-
+ration in applications from home assistant robots to autonomous
+industrial manipulation [15].
+Despite their conceptual power, the practical deployment of
+VLAs is severely constrained by high computational latency. It is
+widely accepted in robotics that control loops involving dynamic
+interactions—such as obstacle avoidance or human-robot collab-
+oration—require a frequency of at least 10 Hz to ensure stability.
+Frequencies of 20-30 Hz are considered ideal for fluid and safe
+interaction [3, 24]. Latency below this threshold makes a robot
+"sluggish," unable to react to environmental changes (e.g., grasping
+a moving object or avoiding a sudden obstacle) and can even lead
+to control-system oscillations.
+However, mainstream VLAs, which rely on autoregressive infer-
+ence, as shown in Figure1, typically operate at a mere 3-5 frames
+per second (FPS) [12]. This performance gap is exacerbated on
+resource-constrained edge devices; for instance, the 7B-parameter
+OpenVLA model achieves only 3 FPS on a Jetson AGX Orin plat-
+form, even with INT4 quantization. This massive performance gap
+(3 FPS vs. 30 Hz) renders VLAs unsuitable for real-world dynamic
+tasks, relegating them to slow, turn-based scenarios.
+The performance bottleneck originates from the inefficient au-
+toregressive decode phase of the LLM backbone. Existing optimiza-
+tion strategies fail to address this problem in the VLA context. Tradi-
+tional LLM inference engines are designed to maximize throughput
+in multi-user, server-side scenarios via request batching; however,
+they do not address the single-user, low-latency requirements of ro-
+botics. Edge-focused optimizations, such as quantization and distil-
+lation, reduce model size but do not alter the serial, memory-bound
+nature of the token-by-token decode loop. Meanwhile, VLA-specific
+algorithmic optimizations, such as parallel decoding [23], require
+extensive retraining and risk degrading task performance. Our work
+fills this critical gap by proposing the first purely systems-level solu-
+tion that accelerates inference without retraining. Our key insight
+is that, although a VLA operates as a single external request stream,
+generating a complete response internally involves a sequence of
+arXiv:2512.20276v2  [cs.AI]  1 Nov 2026
+
+
+DAC ’26, July 26–29, 2026, Long Beach, CA, USA
+Dai et al.
+Instruction：
+open the 
+middle 
+drawer of 
+the cabinet
+LLM
+ViT
+Tokenizer
+Vision input
+a0
+ACTION = {a0, a1 .. , an}
+Δx
+Δθ
+ΔGrip
+LLM
+Vision tokens
+Text tokens
+a1
+an
+…
+LLM
+autoregressive decoding
+Embodied Robot Platforms 
+Figure 1: The process of Vision Language Model/Action
+micro-requests (specifically, one Prefill and multiple Decode oper-
+ations). This observation suggests that applying batching to this
+internal sequence may further enhance computational efficiency.
+Based on this insight, we propose a novel scheduler using a
+cross-request pipelining strategy. The scheduler pipelines Prefill
+and Decode micro-requests between continuous requests, batching
+multiple sequential, memory-bound Decode micro-requests with a
+single compute-bound Prefill micro-request into a single compute-
+bound operation. To enable efficient pipeline execution, we design
+the Cross-Request State Packed Forward operator to optimize pack-
+ing computation, which is ultimately integrated into our inference
+framework, ActionFlow. Applying ActionFlow, our system achieves
+a 2.55x improvement in FPS on the OpenVLA 7B model.
+Our contributions are summarized as follows:
+• We propose a cross-request pipelining strategy. This strat-
+egy treats a single VLA task as a macro-pipeline, batching
+internal Prefill and Decode micro-requests for efficient com-
+putation.
+• We design and implement a custom-fused "Cross-Request
+State Packed Forward" operator that aggregates a series of in-
+efficient, memory-bound matrix-vector operations from the
+Decode phase into a single, compute-bound matrix-matrix
+operation.
+• We build ActionFlow, an end-to-end inference framework
+optimized for resource-constrained edge devices, address-
+ing the gap in systems-level optimization for efficient VLA
+deployment.
+2
+Background and Motivation
+2.1
+VLA Architectures
+Vision-Language-Action (VLA) models, such as LLaVA [18], RT-
+2 [37], and OpenVLA [11], have become central to embodied AI
+by integrating visual perception with natural language instruc-
+tions to directly generate executable robot actions. These models
+are typically built upon pre-trained multimodal large models and
+fine-tuned on large-scale robotic trajectory datasets to enable end-
+to-end mapping from observations to actions. Most state-of-the-art
+VLAs follow an autoregressive generation paradigm—such as RT-2
+and OpenVLA—where actions are discretized into tokens and se-
+quentially decoded using a language model. Specifically, at each
+step, the model generates one action token conditioned on pre-
+viously emitted tokens, creating a strict sequential dependency.
+This token-by-token generation process results in inference latency
+that scales linearly with sequence length, making it incompatible
+with the high-frequency, low-latency control required for real-time
+Prefill
+Peak Performance: 10TFLOPPacked
+Decode
+1.0
+250.0
+Performance (TFLOPS)
+Arithmetic Intensity (FLOPS/byte)
+(a)
+11.05%
+18.71%
+70.24% 
+Matmul,
+15.19%
+Matmul,
+40.6%
+Bubble,
+25.06%
+Others,
+4.58%
+Others,
+3.34
+ViT
+Decode
+Prefill
+(b)
+Figure 2: Deconstructing the performance bottleneck. (a) Hi-
+erarchical latency breakdown showing VLA inference pro-
+cess (b) Roofline analysis for Jetson AGX Orin platform
+robotic tasks and significantly limiting their practical deployment
+in dynamic environments.
+2.2
+VLA accelerations
+To address this latency challenge, we first examine general LLM
+optimization techniques, which are predominantly designed for
+data center scenarios. These techniques have achieved immense
+success in improving throughput for large-scale services, including
+memory management optimization [13], scheduling optimization
+[1, 13, 33], IO-Aware Attention [8, 9], various Parallelism strategies
+[22]. Concurrently, a parallel optimization track is designed for
+resource-constrained edge devices (e.g., mobile phones, robots).
+Work in this domain has made significant progress in reducing per-
+inference overhead, primarily including: (1) Quantization [16, 30];
+(2) Speculative Decoding [25, 34]; (3) KV Cache Optimization [2, 20],
+attention sinks [31].
+Existing VLA acceleration research has primarily focused on
+the algorithmic level, aiming to reduce the computational load
+by modifying the computation task itself. These efforts can be
+broadly categorized into two types: first, optimizing the existing
+autoregressive (AR) process; and second, exploring alternatives to
+autoregression.
+In optimizing the AR process, researchers have explored various
+paths. One path is to reduce data movement and memory access
+overhead, such as through sparsification [7, 36] or intelligent cache
+reuse [32]. Another path is to reduce the number of serial compu-
+tation steps, using techniques such as speculative decoding [27] or
+dynamic early-exit mechanisms [35]. A third path involves model
+compression and lightweight design [26, 28].
+In exploring alternatives to AR, the research is more diverse.
+Some work has shifted to non-autoregressive generation paradigms,
+such as diffusion models [14, 29] or flow matching [4]. Other efforts
+have adopted new architectures with linear complexity [19]. An-
+other popular approach is parallel decoding with action chunking
+[12, 23]. However, these alternatives often introduce new trade-offs:
+they may require training additional models, increasing system
+complexity, or cause discontinuous action outputs due to observa-
+tion lag, affecting control smoothness [4, 5]. Furthermore, there are
+explorations into hybrid approaches like fast-in-slow dual systems
+[6] or algorithm-architecture co-design [10].
+2.3
+Motivation
+In summary, we identify a distinct and critical research gap. 1)
+LLM system-level optimizations (like Continuous Batching) exist,
+but their application scenario (multi-user vs. single-user) does not
+
+
+ActionFlow: A Pipelined Action Acceleration for Vision Language Models on Edge
+DAC ’26, July 26–29, 2026, Long Beach, CA, USA
+match the VLA context. 2) edge-centric optimizations (like quantiza-
+tion), while orthogonal and beneficial, fail to solve the fundamental
+problem of low hardware utilization during the Decode phase. 3)
+Existing VLA acceleration efforts remain at the algorithmic level,
+requiring additional training costs or potentially causing accuracy
+degradation, and lacking a pure, algorithm-orthogonal system-level
+acceleration solution.
+To pinpoint the true bottleneck, we deconstruct the end-to-end
+inference latency of the OpenVLA model on its target hardware,
+as shown in Figure 2. Figure 2a provides a hierarchical latency
+breakdown. The inner ring clearly shows that the LLM inference,
+composed of the Prefill and Decode stages, overwhelmingly domi-
+nates the entire pipeline, dwarfing the initial Vision Encoder (ViT)
+cost. The outer ring further details these stages, revealing that
+while matrix multiplication (Matmul) is the most time-consuming
+operation overall, the Decode stage is the single largest source of
+latency. The Decode stage suffers from two critical, deeply rooted
+inefficiencies. The first problem is illustrated by the Roofline anal-
+ysis in Figure 2b. The key operations in the Decode stage, such
+as the QKV projection for a single token, possess an extremely
+low arithmetic intensity (e.g., 1.4096 FLOPs/Byte). This character-
+istic places them deep within the memory-bound region of the
+hardware’s performance curve, making it impossible to leverage
+the device’s peak compute power (10.0 TFLOPS) and resulting in
+wasted expensive accelerator resources. The second problem is the
+significant overhead from inefficient kernel execution, as shown
+visually in the "bubble" portion of Figure 2a. Because the Decode
+stage operates token-by-token, it involves launching thousands of
+small, independent kernels. This serial process incurs substantial
+scheduling overhead and GPU idle time, further exacerbating the
+latency bottleneck. This analysis allows us to precisely identify
+the bottleneck’s root cause: the inherent nature of autoregressive
+inference.
+Crucially, no existing work addresses the fundamental problem:
+how to improve the computational efficiency of the Decode stage
+without external batching requests?
+The work presented in this paper directly addresses this gap.
+We propose the a system-level scheduling solution that accelerates
+the inference process by creating batching opportunities within a
+single request. Since the VLA control process must continuously
+generate these actions, we can leverage this natural continuity.
+Our core motivation is to overlap the compute-intensive Prefill
+process of the current [Frame T] with the memory-intensive Decode
+processes from the recent past [Frame T-1, ...] via batching. This
+enables a pure, system-level acceleration for VLA, without relying
+on external multi-user requests or modifying the model’s algorithm.
+Our method is fully orthogonal to existing optimizations such as
+quantization and speculative decoding.
+In the specific implementation, we use a variable-length atten-
+tion operator to efficiently handle the attention computation across
+different requests, which requires that the KV history data for all
+K requests be physically stored in a contiguous buffer. The naive
+method dynamically constructs this contiguous buffer at each layer.
+This involves gathering data from independent, non-contiguous
+memory addresses (which store the KV caches of individual re-
+quests) and copying it into a newly allocated contiguous memory
+block. The bottleneck is that such dynamic memory allocation and
+data copying operations are highly memory bandwidth-intensive.
+More critically, they require CPU control flow to orchestrate GPU
+𝑯𝟎
+𝝉+𝟏: Embed(𝑖𝑛𝑝𝑢𝑡𝜏+1)
+𝝉+ 𝟏
+𝑯𝟏
+𝝉+𝟏
+ViT
+Instruction：
+open the 
+middle 
+drawer of 
+the cabinet
+Cross-Request State
+VLA
+Timeline
+ATTN Block
+MLP Block
+x L
+Packed Forward
+Cross-request State
+𝑯𝑪𝑹𝑺: 𝑯𝟎
+𝝉, 𝑯𝟏
+𝝉, … , 𝑯𝑲−𝟏
+𝝉
+ 
+𝑯𝟎
+𝝉: Embed(𝑖𝑛𝑝𝑢𝑡𝜏)
+𝝉
+𝐄𝐦𝐛𝐞𝐝(a𝒕,𝟎)
+Embed
+a𝒕,𝟎
+a𝒕+𝟏,𝟎a𝒕,𝟏
+a𝒕,𝟎
+𝑯𝟎
+𝝉+𝟐: Embed(𝑖𝑛𝑝𝑢𝑡𝜏+2)
+𝝉+ 𝟐
+𝑯𝟏
+𝝉+𝟐𝑯𝟐
+𝝉+𝟐
+𝐄𝐦𝐛𝐞𝐝(a𝒕+𝟏,𝟎, a𝒕,𝟏)
+a𝒕+𝟐,𝟎a𝒕+𝟏,𝟏a𝒕,𝟐
+a𝒕,𝟏
+a𝒕+𝟏,𝟎
+a𝒕,𝟎
+a𝒕+𝑲−𝟏,𝟎
+...
+a𝒕,𝑲−𝟏
+…
+…
+a𝒕,𝟎
+𝑯𝟎
+𝝉+𝑲−𝟏: Embed(𝑖𝑛𝑝𝑢𝑡𝜏+𝐾−1)
+𝝉+ 𝑲−𝟏
+…
+…
+𝑯𝟏
+𝝉+K-𝟏
+𝑯𝑲−𝟏
+𝝉+K-𝟏
+…
+𝐄𝐦𝐛𝐞𝐝(a𝝉+𝑲−𝟐,𝟎,… , a𝝉+𝟏,𝑲−𝟐)
+…
+Action = {𝐚𝐭,𝟎, … , 𝐚𝐭,𝐊−𝟏}
+Figure 3: Overview of ActionFlow pipeline
+data flow, introducing significant CPU-GPU synchronization bub-
+bles and data movement overheads. To address this issue, we im-
+plemented a Cross-Request State Packed Forward method, which
+restructures the traditional KV cache implementation and uses
+fused operators to accelerate inference.
+3
+ActionFlow Pipeline Design
+3.1
+The Cross-Request Pipelining Strategy
+Vision-Language-Action (VLA) models, such as OpenVLA, form
+the core of modern embodied agents by mapping visual observa-
+tions and language instructions to robot actions. These models
+typically combine a vision encoder with a large language model
+(LLM) decoder. At each timestep 𝑡, the agent receives an image
+𝐼and an instruction 𝐶. The vision encoder produces visual em-
+beddings 𝐸vision ∈R𝐿𝑉×𝐷, while the instruction is embedded as
+𝐸text ∈R𝐿𝑇×𝐷. Concatenating them yields the Prefill input 𝐸prefill
+𝑡
+∈
+R𝐿𝑃×𝐷, where 𝐿𝑉, 𝐿𝑇, and 𝐿𝑃denote the sequence lengths of vi-
+sion tokens, text tokens, and total prefill tokens, respectively, with
+𝐿𝑃= 𝐿𝑉+ 𝐿𝑇. The LLM then autoregressively generates a fixed-
+length action token sequence 𝐴𝑡= {𝑎𝑡,0, . . . ,𝑎𝑡,𝐾−1}. We refer to
+this 𝐾-step sequence as a micro-request pipeline.
+As illustrated in Figure 3, we treat the 𝐾-step generation pro-
+cess (one Prefill, 𝐾−1 Decodes) as a 𝐾-stage pipeline. The core
+idea is to overlap computation from 𝐾consecutive requests in any
+given computation batch 𝜏. In each computation batch 𝜏, we pack
+the Prefill phase of the current request 𝑇𝑡together with the 𝑗-th
+Decode phase of 𝐾−1 historical requests 𝑇𝑡−𝑗(for 𝑗= 1, . . . , 𝐾−1).
+This cross-request overlap eliminates pipeline bubbles and maxi-
+mizes hardware utilization. The overall workflow of ActionFlow is
+formalized in Algorithm 1.
+The algorithm maintains two persistent states across time steps:
+(1) an accumulation buffer Asequences, which stores partially gener-
+ated action sequences for the 𝐾−1 concurrent requests currently
+in the pipeline, and (2) unified KV cache ring buffers KV (𝑙) at each
+transformer layer to manage key-value states across all pipeline
+stages.
+At each time step, we construct a combined input batch by con-
+catenating the current vision and text tokens (𝐼𝑡,𝐶𝑡) with the latest
+token retrieved from each active partial sequence in Asequences. This
+batch undergoes a Packed Execution pass to process all pipeline
+stages in parallel. Subsequently, the generated predictions are ap-
+pended to their respective partial sequences. This causes all se-
+quences to shift to the next stage within the pipeline buffer: the
+sequence that entered earliest (completed 𝐾inference steps) is
+
+
+DAC ’26, July 26–29, 2026, Long Beach, CA, USA
+Dai et al.
+Algorithm 1 ActionFlow Overall Pipeline
+Require: Vision Token 𝐼𝑡, Text Token 𝐶𝑡(for request 𝑇𝑡), Action
+Length 𝐾, Accumulating action sequences for stages 1..𝐾−
+1: Asequences ←[0,𝐴1, . . . ,𝐴𝐾−1], Unified KV Ring Buffers:
+KV (𝑙) for 𝑙∈[1, 𝑁layers]
+Ensure: Generated action sequence 𝐴𝑡−(𝐾−1) ∈R𝐾×1 (for request
+𝑇𝑡−(𝐾−1))
+1: Asequences_next ←[]
+2: 𝐻←Embed(𝐼𝑡,𝐶𝑡, getLastTokenEach(Asequences))
+3: 𝐻←PackedForwardEachLayer(𝐻, KV)
+4: for 𝑠←0 to 𝐾−2 do
+5:
+𝑎next ←ArgMax(LMHead(Norm(𝐻[𝑠])))
+6:
+Asequences_next.append(𝐴𝑠.append(𝑎next))
+7: end for
+8: 𝑎final ←ArgMax(LMHead(Norm(𝐻[𝐾−1])))
+9: 𝐴final ←𝐴𝐾−1.append(𝑎final)
+10: Asequences ←Asequences_next
+11: return 𝐴final
+emitted as the fully generated 𝐴final, while the remaining sequences
+advance for further generation.
+3.2
+Cross-Request State and Packed Execution
+To enable this packed execution, we first define the Cross-Request
+State (CRS). At a computation batch 𝜏, the CRS, denoted 𝐻(𝜏)
+CRS, is
+a single tensor formed by aggregating the 𝐾distinct stage inputs
+𝐻(𝜏)
+𝑠
+along the sequence dimension:
+𝐻(𝜏)
+CRS = Aggregate(𝐻(𝜏)
+0 , 𝐻(𝜏)
+1 , . . . , 𝐻(𝜏)
+𝐾−1)
+(1)
+Here, 𝐻(𝜏)
+0
+= 𝐸prefill
+𝑡
+∈R𝐿𝑃×𝐷is the Prefill input for the current
+timestep 𝑡. The subsequent inputs 𝐻(𝜏)
+𝑠
+∈R1×𝐷(for 𝑠∈[1, 𝐾−1])
+are the token embeddings for the 𝑠-th decode step of the historical
+request 𝑇𝑡−𝑠. This aggregation results in the single, packed tensor
+𝐻(𝜏)
+CRS with a total sequence length 𝐿𝑄= 𝐿𝑃+ (𝐾−1).
+Algorithm 2 Cross-Request State Packed Forward
+Require: Cross-Request State 𝐻CRS, Unified KV Ring Buffer
+KV (𝑙), Prefill length 𝐿0, sequence lengths 𝐿𝑠for each stage
+Ensure: Output hidden states 𝐻CRS
+1: 𝐻norm ←Norm(𝐻CRS)
+2: 𝑄, 𝐾,𝑉←QKVProj(𝐻norm)
+3: FusedRoPEAndWriteKV(𝑄, 𝐾,𝑉, KV (𝑙), 𝐿0)
+4: 𝑂varlen ←VarlenAttention(𝑄varlen, KV (𝑙), 𝐿𝑠)
+5: InPlaceShiftKV(KV (𝑙), 𝐿𝑠)
+6: 𝐻CRS ←OutputProj(𝑂varlen) + 𝐻CRS + MLP(Norm(𝑂varlen))
+7: return 𝐻CRS
+We feed 𝐻(𝜏)
+CRS as a single monolithic batch through all Trans-
+former layers in one forward pass, as formally described in Algo-
+rithm 2.
+Within each layer, the normalized hidden states are first pro-
+jected into Queries, Keys, and Values. We employ a fused kernel
+FusedRoPEAndWriteKV to apply Rotary Positional Embeddings
+and simultaneously deposit the new Key-Value pairs into the Uni-
+fied KV Ring Buffer KV (𝑙). Self-attention is then computed via
+a variable-length attention mechanism VarlenAttention, which
+enables efficient context retrieval from the ring buffer across concur-
+rent pipeline stages with varying history lengths. Crucially, before
+QKV
+Fused RoPE Write KV
+Attention
+InPlace Shift KV
+QKV Projection
+rotary(Q)
+V, rotary(K)
+KV Cache (a)
+KV Cache (b), (c)
+𝑯𝑪𝑹𝑺: 𝑯𝟎
+𝝉, 𝑯𝟏
+𝝉, … , 𝑯𝑲−𝟏
+𝝉
+ 
+Norm
+MLP
+residual 
+O Projection
+𝐚𝐭,𝟎
+Figure 4: Workflow of the Packed Layer with Unified KV
+Ring Buffer. The blue blocks represent the KV cache corre-
+sponding to the current input frame.
+the final projection, an InPlaceKVShift operation updates the
+ring buffer’s sliding window, discarding stale tokens to prepare the
+memory layout for the next time step.
+This design dramatically improves computational efficiency: the
+𝐾−1 tiny (1 × 𝐷) GEMMs from Decode steps—normally memory-
+bound and ALU-underutilizing—are fused with the medium-sized
+Prefill GEMM into a single large (𝐿𝑄×𝐷) matrix multiplication. The
+resulting increase in arithmetic intensity (FLOPs/byte) shifts the
+workload from memory-bound to compute-bound, enabling near-
+peak GPU utilization. Element-wise operations (e.g., LayerNorm,
+activations) are unaffected by batching and incur no overhead.
+However, this batching introduces a key challenge in the self-
+attention layer: the 𝐾segments in 𝐻(𝜏)
+CRS require access to disjoint
+contextual histories of varying lengths. The Prefill segment at-
+tends causally over its 𝐿𝑃tokens, while each Decode segment must
+attend over its own KV cache of logical length 𝐿𝑃+ 𝑠. Modern
+variable-length attention kernels require all KV histories to reside in
+a physically contiguous memory buffer. A naive approach would dy-
+namically gather and copy KV data from 𝐾non-contiguous caches
+before each layer, a process that is not only bandwidth-intensive
+but also forces CPU-GPU synchronization, erasing performance
+gains from batching.
+3.3
+Efficient KV Cache Management via Kernel
+Fusion
+To address the memory layout challenge, we introduce a Unified
+KV Ring Buffer. As illustrated in Figure 4, we maintain all active
+requests’ KV states in a single, circular, physically contiguous mem-
+ory region. Although logically partitioned per request, the physical
+storage satisfies the strict layout requirements of Varlen-Attention
+kernels.
+Algorithm 2 leverages this structure through three coordinated
+steps, managing the lifecycle of buffer slots as depicted in Fig-
+ure 4: First, transitioning from the stale state shown in KV Cache
+(a), a fused kernel applies RoPE and writes new keys/values di-
+rectly to their designated offsets, updating the buffer to the state
+of KV Cache (b) (Line 3). Second, a single variable-length atten-
+tion operation is performed over the entire packed query and the
+now-contiguous unified buffer (Line 4). Finally, an in-place shift
+
+
+ActionFlow: A Pipelined Action Acceleration for Vision Language Models on Edge
+DAC ’26, July 26–29, 2026, Long Beach, CA, USA
+operation rotates the buffer indices for the next timestep, transi-
+tioning the layout to KV Cache (c) (Line 5), thereby eliminating
+the need for costly memory allocation and CPU intervention.
+The first kernel, FusedRoPEAndWriteKV, operates immedi-
+ately after QKV projection. For each Key/Query vector, it applies
+Rotary Positional Embedding (RoPE) based on its logical position
+within the original request (e.g., position 𝐿𝑃+𝑠for a token in stage
+𝑠). It directly writes the result to its precomputed physical address in
+the ring buffer. By fusing encoding and write operations, the kernel
+avoids materializing intermediate RoPE outputs in DRAM, saving
+significant memory bandwidth and ensuring the Varlen-Attention
+operator sees a ready-to-use contiguous KV layout.
+Between pipeline iterations, the second kernel, InPlaceKVShift,
+updates the buffer state entirely on-device. It performs a physical
+memory copy to shift the KV data of Stages 0 through 𝐾−2 to
+the memory slots of Stages 1 through 𝐾−1, effectively overwrit-
+ing the evicted oldest request (Stage 𝐾−1). Although involving
+data movement, this approach offers distinct advantages over stan-
+dard cache management: it eliminates CPU-GPU synchronization
+overhead (preventing pipeline bubbles), bypasses the latency of
+dynamic device memory allocation, and completely avoids memory
+fragmentation.
+Together, these techniques enable ActionFlow to sustain high
+throughput and low latency in real-time embodied control, trans-
+forming the inherently sequential VLA inference into a deeply
+pipelined, compute-saturated workflow.
+4
+Experimental Evaluation
+We conduct a comprehensive experimental evaluation to validate
+the performance, robustness, and functional correctness of our
+proposed ActionFlow system.
+4.1
+Experimental Setup
+Hardware Platforms. To evaluate the robustness and scalability of
+our approach across the edge computing spectrum, we conduct
+experiments on two distinct NVIDIA platforms: 1) NVIDIA Jetson
+AGX Orin (64GB), representing resource-constrained embedded
+devices typical in mobile robotics; and 2) NVIDIA RTX 5090, rep-
+resenting high-performance edge workstations with ample memory
+bandwidth and compute power. This dual-platform setup verifies
+that our optimization is effective across widely varying hardware
+constraints and architectural generations.
+Model and Software. We use the OpenVLA-7B model. Our software
+stack is built on PyTorch==2.6.0, the Transformers library==4.49.0,
+and CUDA 12.6.
+Metrics. We measure system performance using Frames Per Second
+(FPS) as the core indicator for the VLA throughput. To evaluate
+manipulation capability, we execute multiple tasks across diverse
+categories (Spatial, Object, Goal, Long) over numerous random
+seeds. We report the Success Rate to demonstrate that our method
+incurs no degradation in task accuracy compared to the baseline.
+Systems for Comparison. We compare three implementations:
+• Baseline: OpenVLA-7B Standard autoregressive inference
+without any system-level optimization.
+• Naive Pipe: Our cross-request pipelining strategy imple-
+mented with dynamic KV cache gathering and CPU-coordinated
+batching—i.e., without fused operators.
+• ActionFlow: Full implementation including the pipeline
+scheduler and our Cross-Request State Packed Forward method
+with kernel fusion.
+Table 1: End-to-End Performance and Ablation Study
+Method
+Platform
+FPS
+Time (ms)
+Speedup
+Baseline
+AGX Orin
+1.25 ± 0.01
+0.8030 ± 0.0044
+1.00x
+Naive Pipe
+AGX Orin
+2.70 ± 0.19
+0.3731 ± 0.0299
+2.16x
+ActionFlow
+AGX Orin
+3.20 ± 0.17
+0.3131 ± 0.0170
+2.56x
+Baseline
+RTX 5090
+7.62 ± 0.14
+0.1312 ± 0.0024
+1.00x
+Naive Pipe
+RTX 5090
+15.60 ± 0.08
+0.0641 ± 0.0003
+2.04x
+ActionFlow
+RTX 5090
+19.45 ± 0.22
+0.0514 ± 0.0006
+2.55x
+4.2
+End-to-End Performance and Ablation
+Study
+This section evaluates the end-to-end performance of ActionFlow
+against the baselines to demonstrate its effectiveness and quantify
+the necessity of our proposed kernel fusions.
+Table 1 summarizes the core performance results under a typical
+workload. The results clearly demonstrate the effectiveness of Ac-
+tionFlow across both platforms. On the resource-constrained AGX
+Orin, our system achieves 3.20 FPS, a 2.56x speedup over the Base-
+line (1.25 FPS). On the 5090 data center GPU, we observe a nearly
+identical 2.55x speedup (19.45 FPS vs. 7.62 FPS). This confirms
+the robustness and cross-architecture validity of our pipelining
+strategy.
+The ablation study, comparing ActionFlow (Ours) to PIPE (Naive),
+highlights the critical role of our custom fusion operators. The
+naive implementation, which still suffers from data-copying and
+synchronization overheads, is significantly outperformed by our full
+system. On the AGX Orin, ActionFlow provides an additional 18.5%
+performance uplift over the naive version (3.20 vs. 2.70 FPS). This
+gap is even more pronounced on the 5090, where our fusion kernels
+unlock an additional 24.7% performance (19.45 vs. 15.60 FPS). This
+validates our design, proving that eliminating the synchronization
+bubbles and data reorganization overheads, as described in Section
+3, is essential to realizing the full potential of the PIPE scheduling
+strategy.
+4.3
+Sensitivity Analysis to Input Workload
+To assess the robustness of ActionFlow, we conduct a sensitivity
+analysis across a wide range of workloads, varying both the Prefill
+length (𝐿𝑃) and the Decode length (𝐾). Figure 5 presents a detailed
+throughput (FPS) comparison between our full system and the
+Baseline under these varying conditions.
+We draw three key conclusions from this analysis. First, Action-
+Flow performs well across all configurations. As shown in Figure 5,
+our system’s throughput (blue bars) is significantly higher than the
+Baseline’s (orange bars) in every action length (𝐾∈{7, 16, 24, 32})
+and for every prefill length(instruction length plus 256 vision to-
+kens) on both hardware platforms.
+Second, our speedup is most pronounced on heavy work-
+loads. The advantages of our pipelining strategy are amplified
+when the task is more demanding. For instance, on the RTX 5090
+platform, under the heavy load of 𝐾= 32 and long prefill settings,
+the Baseline’s performance degrades significantly to 2.36 FPS. In
+contrast, ActionFlow maintains 9.58 FPS, achieving a 4.06× speedup.
+Similarly, on the AGX Orin, we observe a 4.36× speedup (1.31 vs.
+0.30 FPS) under the heaviest workload.
+Third, ActionFlow demonstrates superior robustness to the De-
+code length (𝐾), which is the primary bottleneck for the Baseline.
+On the RTX 5090, increasing 𝐾from 7 to 32 reduces the Baseline’s
+
+
+DAC ’26, July 26–29, 2026, Long Beach, CA, USA
+Dai et al.
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+Throughput (FPS)
+AGX Orin Inference Throughput
+Baseline
+ActionFlow
+I:16/A:7
+I:32/A:7
+I:64/A:7
+I:128/A:7
+I:256/A:7
+I:16/A:16
+I:32/A:16
+I:64/A:16
+I:128/A:16
+I:256/A:16
+I:16/A:24
+I:32/A:24
+I:64/A:24
+I:128/A:24
+I:256/A:24
+I:16/A:32
+I:32/A:32
+I:64/A:32
+I:128/A:32
+I:256/A:32
+Instruction / Action Length
+0
+5
+10
+15
+20
+Throughput (FPS)
+RTX 5090 Inference Throughput
+Baseline
+ActionFlow
+Figure 5: Sensitivity analysis of throughput (FPS) on AGX Orin (top) and RTX 5090 (down) across varying Action Lengths (𝐾)
+and Prefill Lengths (𝐿𝑃).
+Table 2: LIBERO Functional Correctness Validation (Task
+Success Rate %)
+Method
+Platform
+spatial
+object
+goal
+10
+OpenVLA
+RTX 5090
+84.4%
+73.8%
+74.4%
+51.4%
+ActionFlow
+RTX 5090
+84.3%
+71.2%
+78.6%
+53.3%
+ActionFlow
+AGX Orin
+83.4%
+68.8%
+75.6%
+49.0%
+throughput by approximately 72% (from 8.64 to 2.45 FPS). Our sys-
+tem, however, only experiences a 25% drop (from 17.00 to 12.72
+FPS). This shows that our cross-request pipelining strategy success-
+fully amortizes the serial overhead of autoregressive generation,
+making it far more robust for tasks that require more extended
+action sequences.
+4.4
+Functional Correctness Validation
+A critical requirement for any system optimization is that it re-
+mains functionally lossless. We validate that ActionFlow does not
+compromise the VLA model’s task-completion ability. We use the
+LIBERO benchmark [17] suite to conduct this validation. We exe-
+cute multiple tasks from different categories (spatial, object, goal,
+long) across several random seeds, using both the Baseline system
+and our ActionFlow system on both hardware platforms. We then
+record and compare the average task success rate.
+The analysis of the AGX Orin runs shows that ActionFlow (Ours)
+maintains success rates equivalent to the Baseline’s functional per-
+formance across all task categories (e.g., spatial: 83.4% vs. 84.4%;
+object: 68.8% vs. 73.8%; goal: 75.6% vs. 74.4%). These minor fluctu-
+ations are not considered statistically significant and confirm the
+functional lossless nature of our system optimization.
+5
+Conclusion
+In this paper, we address the critical latency bottleneck hinder-
+ing the real-world deployment of Vision-Language-Action (VLA)
+models on resource-constrained edge devices. We introduce Ac-
+tionFlow, a novel system-level inference framework that funda-
+mentally redefines VLA execution. By deconstructing the autore-
+gressive generation process into a pipeline of micro-requests, our
+proposed Cross-Request Pipelining strategy effectively over-
+laps the memory-bound Decode phases of historical steps with the
+compute-bound Prefill phases of the current step. This architec-
+tural shift is enabled by our custom Cross-Request State Packed
+Forward operator and Unified KV Ring Buffer, which fuse frag-
+mented memory operations into dense computations and eliminate
+costly synchronization overheads.
+Extensive evaluations on the NVIDIA Jetson AGX Orin and RTX
+5090 platforms demonstrate that ActionFlow delivers a consistent
+2.55× speedup for the OpenVLA 7B model, enabling higher fre-
+quency control on edge hardware. Crucially, our method incurs
+no loss in task accuracy and remains orthogonal to algorithmic
+optimizations such as quantization. By bridging the gap between
+heavy foundation models and the strict latency requirements of
+robotic control, ActionFlow paves the way for the deployment of
+general-purpose embodied agents in dynamic, real-world environ-
+ments.
+Acknowledgments
+This work was supported in part by the Strategic Priority Research Program
+of the Chinese Academy of Sciences, Grant Nos. XDB0660101, XDB0660000,
+and XDB0660100, in part by the National Natural Science Foundation of
+China under Grant 62502489, in part by Jiangsu Provincial Natural Science
+Foundation under Grants BK20241818, BK20251815, and BK20250479, in part
+by Anhui Provincial Natural Science Foundation under Grant 2508085MF141.
+References
+[1] Amey Agrawal, Nitin Kedia, Ashish Panwar, Jayashree Mohan, Nipun Kwatra,
+Bhargav Gulavani, Alexey Tumanov, and Ramachandran Ramjee. 2024. Tam-
+ing Throughput-Latency Tradeoff in LLM Inference with Sarathi-Serve. In 18th
+USENIX Symposium on Operating Systems Design and Implementation (OSDI
+24). USENIX Association, Santa Clara, CA, 117–134. https://www.usenix.org/
+conference/osdi24/presentation/agrawal
+[2] Joshua Ainslie, James Lee-Thorp, Michiel de Jong, Yury Zemlyanskiy, Federico
+Lebron, and Sumit Sanghai. 2023. GQA: Training Generalized Multi-Query
+
+
+ActionFlow: A Pipelined Action Acceleration for Vision Language Models on Edge
+DAC ’26, July 26–29, 2026, Long Beach, CA, USA
+Transformer Models from Multi-Head Checkpoints. In Proceedings of the 2023
+Conference on Empirical Methods in Natural Language Processing, Houda Bouamor,
+Juan Pino, and Kalika Bali (Eds.). Association for Computational Linguistics,
+Singapore, 4895–4901. doi:10.18653/v1/2023.emnlp-main.298
+[3] Milad Shafiee Ashtiani, Alborz Aghamaleki Sarvestani, and Alexander Badri-
+Spröwitz. 2021. Hybrid parallel compliance allows robots to operate with senso-
+rimotor delays and low control frequencies. Frontiers in Robotics and AI 8 (2021),
+645748.
+[4] Kevin Black, Noah Brown, Danny Driess, Adnan Esmail, Michael Equi, Chelsea
+Finn, Niccolo Fusai, Lachy Groom, Karol Hausman, Brian Ichter, et al. 2024.
+backslash pi0 : A Vision-Language-Action Flow Model for General Robot Control.
+arXiv preprint arXiv:2410.24164 (2024).
+[5] Kevin Black, Manuel Y Galliker, and Sergey Levine. 2025. Real-Time Execution
+of Action Chunking Flow Policies. arXiv preprint arXiv:2506.07339 (2025).
+[6] Hao Chen, Jiaming Liu, Chenyang Gu, Zhuoyang Liu, Renrui Zhang, Xiaoqi Li,
+Xiao He, Yandong Guo, Chi-Wing Fu, Shanghang Zhang, and Pheng-Ann Heng.
+2025. Fast-in-Slow: A Dual-System Foundation Model Unifying Fast Manipulation
+within Slow Reasoning. arXiv:2506.01953 [cs.RO] https://arxiv.org/abs/2506.
+01953
+[7] Liang Chen, Haozhe Zhao, Tianyu Liu, Shuai Bai, Junyang Lin, Chang Zhou, and
+Baobao Chang. 2024. An image is worth 1/2 tokens after layer 2: Plug-and-play
+inference acceleration for large vision-language models. In European Conference
+on Computer Vision. Springer, 19–35.
+[8] Tri Dao. 2024. FlashAttention-2: Faster Attention with Better Parallelism and
+Work Partitioning. In International Conference on Learning Representations (ICLR).
+[9] Tri Dao, Daniel Y. Fu, Stefano Ermon, Atri Rudra, and Christopher Ré. 2022.
+FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness.
+In Advances in Neural Information Processing Systems (NeurIPS).
+[10] Yiyang Huang, Yuhui Hao, Bo Yu, Feng Yan, Yuxin Yang, Feng Min, Yinhe Han,
+Lin Ma, Shaoshan Liu, Qiang Liu, et al. 2025. Dadu-Corki: Algorithm-Architecture
+Co-Design for Embodied AI-powered Robotic Manipulation. In Proceedings of
+the 52nd Annual International Symposium on Computer Architecture. 327–343.
+[11] Moo Jin Kim, Karl Pertsch, Siddharth Karamcheti, Ted Xiao, Ashwin Balakrishna,
+Suraj Nair, Rafael Rafailov, Ethan Foster, Grace Lam, Pannag Sanketi, Quan
+Vuong, Thomas Kollar, Benjamin Burchfiel, Russ Tedrake, Dorsa Sadigh, Sergey
+Levine, Percy Liang, and Chelsea Finn. 2024. OpenVLA: An Open-Source Vision-
+Language-Action Model. arXiv preprint arXiv:2406.09246 (2024).
+[12] Moo Jin Kim, Chelsea Finn, and Percy Liang. 2025. Fine-Tuning Vision-Language-
+Action Models: Optimizing Speed and Success. arXiv preprint arXiv:2502.19645
+(2025).
+[13] Woosuk Kwon, Zhuohan Li, Siyuan Zhuang, Ying Sheng, Lianmin Zheng,
+Cody Hao Yu, Joseph E. Gonzalez, Hao Zhang, and Ion Stoica. 2023. Efficient Mem-
+ory Management for Large Language Model Serving with PagedAttention. In
+Proceedings of the ACM SIGOPS 29th Symposium on Operating Systems Principles.
+[14] Qixiu Li, Yaobo Liang, Zeyu Wang, Lin Luo, Xi Chen, Mozheng Liao, Fangyun
+Wei, Yu Deng, Sicheng Xu, Yizhong Zhang, et al. 2024. CogACT: A Foundational
+Vision-Language-Action Model for Synergizing Cognition and Action in Robotic
+Manipulation. arXiv preprint arXiv:2411.19650 (2024).
+[15] Shunlei Li, Jin Wang, Rui Dai, Wanyu Ma, Wing Yin Ng, Yingbai Hu, and Zheng
+Li. 2024. Robonurse-vla: Robotic scrub nurse system based on vision-language-
+action model. arXiv preprint arXiv:2409.19590 (2024).
+[16] Ji Lin, Jiaming Tang, Haotian Tang, Shang Yang, Wei-Ming Chen, Wei-Chen
+Wang, Guangxuan Xiao, Xingyu Dang, Chuang Gan, and Song Han. 2024. AWQ:
+Activation-aware Weight Quantization for LLM Compression and Acceleration.
+In MLSys.
+[17] Bo Liu, Yifeng Zhu, Chongkai Gao, Yihao Feng, Qiang Liu, Yuke Zhu, and Peter
+Stone. 2023. Libero: Benchmarking knowledge transfer for lifelong robot learning.
+Advances in Neural Information Processing Systems 36 (2023), 44776–44791.
+[18] Haotian Liu, Chunyuan Li, Qingyang Wu, and Yong Jae Lee. 2023. Visual Instruc-
+tion Tuning.
+[19] Jiaming Liu, Mengzhen Liu, Zhenyu Wang, Pengju An, Xiaoqi Li, Kaichen Zhou,
+Senqiao Yang, Renrui Zhang, Yandong Guo, and Shanghang Zhang. [n. d.]. Robo-
+Mamba: Efficient Vision-Language-Action Model for Robotic Reasoning and
+Manipulation. In The Thirty-eighth Annual Conference on Neural Information
+Processing Systems.
+[20] Zechun Liu, Changsheng Zhao, Forrest Iandola, Chen Lai, Yuandong Tian, Igor
+Fedorov, Yunyang Xiong, Ernie Chang, Yangyang Shi, Raghuraman Krishnamoor-
+thi, et al. 2024. Mobilellm: Optimizing sub-billion parameter language models for
+on-device use cases. In Forty-first International Conference on Machine Learning.
+[21] Ranjan Sapkota, Yang Cao, Konstantinos I Roumeliotis, and Manoj Karkee. 2025.
+Vision-language-action models: Concepts, progress, applications and challenges.
+arXiv preprint arXiv:2505.04769 (2025).
+[22] Mohammad Shoeybi, Mostofa Patwary, Raul Puri, Patrick LeGresley, Jared Casper,
+and Bryan Catanzaro. 2019. Megatron-LM: Training Multi-Billion Parameter
+Language Models Using Model Parallelism. arXiv preprint arXiv:1909.08053
+(2019).
+[23] Wenxuan Song, Jiayi Chen, Pengxiang Ding, Han Zhao, Wei Zhao, Zhide Zhong,
+Zongyuan Ge, Jun Ma, and Haoang Li. 2025. Accelerating vision-language-action
+model integrated with action chunking via parallel decoding. arXiv preprint
+arXiv:2503.02310 (2025).
+[24] Maxwell Asher Stelmack. 2024. Satisfying distributed joint control timing con-
+straints. Ph. D. Dissertation. Virginia Tech.
+[25] Ruslan Svirschevski, Avner May, Zhuoming Chen, Beidi Chen, Zhihao Jia, and
+Max Ryabinin. 2024. Specexec: Massively parallel speculative decoding for
+interactive llm inference on consumer devices. Advances in Neural Information
+Processing Systems 37 (2024), 16342–16368.
+[26] Hongyu Wang, Chuyan Xiong, Ruiping Wang, and Xilin Chen. 2025. BitVLA:
+1-bit Vision-Language-Action Models for Robotics Manipulation.
+(2025).
+arXiv:2506.07530 [cs.RO]
+[27] Songsheng Wang, Rucheng Yu, Zhihang Yuan, Chao Yu, Feng Gao, Yu Wang,
+and Derek F Wong. 2025. Spec-vla: speculative decoding for vision-language-
+action models with relaxed acceptance. In Proceedings of the 2025 Conference on
+Empirical Methods in Natural Language Processing. 26916–26928.
+[28] Junjie Wen, Yichen Zhu, Jinming Li, Minjie Zhu, Zhibin Tang, Kun Wu, Zhiyuan
+Xu, Ning Liu, Ran Cheng, and Chaomin Shen. 2025. TinyVLA: Toward Fast,
+Data-Efficient Vision-Language-Action Models for Robotic Manipulation. IEEE
+robotics and automation letters 4 (2025), 10.
+[29] Junjie Wen, Yichen Zhu, Minjie Zhu, Zhibin Tang, Jinming Li, Zhongyi Zhou,
+Xiaoyu Liu, Chaomin Shen, Yaxin Peng, and Feifei Feng. 2025. DiffusionVLA:
+Scaling Robot Foundation Models via Unified Diffusion and Autoregression. In
+Forty-second International Conference on Machine Learning.
+[30] Guangxuan Xiao, Ji Lin, Mickael Seznec, Hao Wu, Julien Demouth, and Song
+Han. 2023. SmoothQuant: Accurate and Efficient Post-Training Quantization for
+Large Language Models. In Proceedings of the 40th International Conference on
+Machine Learning.
+[31] Guangxuan Xiao, Yuandong Tian, Beidi Chen, Song Han, and Mike Lewis. 2023.
+Efficient Streaming Language Models with Attention Sinks. arXiv (2023).
+[32] Siyu Xu, Yunke Wang, Chenghao Xia, Dihao Zhu, Tao Huang, and Chang Xu.
+2025. VLA-Cache: Towards Efficient Vision-Language-Action Model via Adaptive
+Token Caching in Robotic Manipulation. arXiv preprint arXiv:2502.02175 (2025).
+[33] Gyeong-In Yu, Joo Seong Jeong, Geon-Woo Kim, Soojeong Kim, and Byung-
+Gon Chun. 2022. Orca: A Distributed Serving System for Transformer-Based
+Generative Models. In 16th USENIX Symposium on Operating Systems Design and
+Implementation (OSDI 22). USENIX Association, Carlsbad, CA, 521–538. https:
+//www.usenix.org/conference/osdi22/presentation/yu
+[34] Zhongzhi Yu, Zheng Wang, Yuhan Li, Haoran You, Ruijie Gao, Xiaoya Zhou,
+Sreenidhi Reedy Bommu, Yang (Katie) Zhao, and Yingyan (Celine) Lin. 2024. Edge-
+LLM: Enabling Efficient Large Language Model Adaptation on Edge Devices via
+Layerwise Unified Compression and Adaptive Layer Tuning & Voting. (2024).
+[35] Yang Yue, Yulin Wang, Bingyi Kang, Yizeng Han, Shenzhi Wang, Shiji Song, Jiashi
+Feng, and Gao Huang. 2024. DeeR-VLA: Dynamic Inference of Multimodal Large
+Language Models for Efficient Robot Execution. In The Thirty-eighth Annual
+Conference on Neural Information Processing Systems.
+[36] Yuan Zhang, Chun-Kai Fan, Junpeng Ma, Wenzhao Zheng, Tao Huang, Kuan
+Cheng, Denis Gudovskiy, Tomoyuki Okuno, Yohei Nakata, Kurt Keutzer, et al.
+2025. SparseVLM: Visual Token Sparsification for Efficient Vision-Language
+Model Inference. In International Conference on Machine Learning.
+[37] Brianna Zitkovich, Tianhe Yu, Sichun Xu, Peng Xu, Ted Xiao, Fei Xia, Jialin Wu,
+Paul Wohlhart, Stefan Welker, Ayzaan Wahid, et al. 2023. Rt-2: Vision-language-
+action models transfer web knowledge to robotic control. In Conference on Robot
+Learning. PMLR, 2165–2183.

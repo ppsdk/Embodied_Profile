@@ -1,0 +1,1686 @@
+FocalRoute: Where to Focus, What to Preserve
+for Visual Token Compression in Vision–Language–Action Models
+Shenli Zheng1
+Yu Zhong2
+Jiacheng Yang3
+Rongyu Zhang1
+Zhou Fang1
+Enyu Li2
+Peiwen Lin2
+Chuang Wang2
+Yuan Du1
+Yijiang Liu3
+Li Du1
+1Nanjing University
+2AGIBOT
+3Nanjing University of Information Science and Technology
+Code: https://github.com/leoboynju/focalroute
+Abstract
+Robotic manipulation requires precise visual detail and
+broader scene context, yet their relevance shifts across cam-
+era views as a task unfolds. Vision–language–action (VLA)
+models typically pass dense visual tokens from every view to
+the policy backbone at each planning step, incurring compu-
+tation for both task-relevant evidence and redundant regions.
+We present FocalRoute, a task-conditioned visual routing
+framework that balances explicit detail with compressed
+context. A Visual Token Selector branch jointly selects task-
+relevant visual tokens across views, while a Visual Token
+Aggregator branch combines all valid visual tokens into a
+small set of aggregated tokens, retaining a path to informa-
+tion beyond the selected regions. At each planning step, Fo-
+calRoute reallocates a fixed visual budget across views based
+on the current observation and instruction. Offline semantic
+annotations calibrate the selection budget and supervise the
+Selector, while the Aggregator learns from action prediction.
+With 64 and 128 visual tokens, FocalRoute-equipped π0.5
+achieves 95.60% and 97.05% success on LIBERO, respec-
+tively. On an NVIDIA RTX 4090, their measured end-to-
+end inference latencies are 15.57 and 16.76 ms, compared
+with 27.39 ms for the uncompressed 512-visual-token policy,
+yielding 1.76× and 1.63× speedups, respectively.
+1. Introduction
+Consider placing an object in a basket. Before grasping, a
+scene camera reveals the object–goal relationship; during
+contact, a wrist camera exposes the gripper and object bound-
+ary. After the grasp, the robot must relate the held object
+to its goal again. The instruction remains unchanged, but
+the visual evidence needed to act shifts across regions and
+views. An efficient policy should allocate its visual budget
+accordingly.
+Vision–language–action (VLA) models encode camera
+images into dense visual tokens, which are then processed
+16
+18
+20
+22
+24
+26
+28
+End-to-end latency on RTX 4090 (ms)
+93
+94
+95
+96
+97
+LIBERO Avg. success (%)
+Dense π0.5 · 512
+97.00% · 27.39 ms
+VLA-Cache
+VLA-Pruner
+SAFE-Pruner
+VLA-ACL (K32)
+VLA-ACL (K64)
+FocalRoute 64 · 95.60%
+FocalRoute 128 · 97.05%
+Success–latency trade-off on LIBERO
+Figure 1. Better accuracy–latency trade-offs on LIBERO. At
+matched compression levels, FocalRoute achieves higher success
+rates and lower latency than other VLA token compression methods.
+With a budget of 128 visual tokens, its LIBERO success rate is on
+par with the original π0.5 policy.
+by an LLM backbone [1–3]. With multiple camera views,
+these long visual sequences increase the LLM’s inference
+cost. Compressing the tokens between the vision encoder
+and the LLM directly reduces this sequence-processing cost.
+Yet selecting only a few tokens risks omitting context, while
+aggregating everything can blur fine manipulation detail.
+The central question is: what should remain explicit, and
+what can be compressed into context under a limited visual
+budget?
+Answering this question requires a useful signal for where
+to focus. Attention scores from a VLA’s vision encoder or
+language backbone are convenient importance heuristics, but
+need not identify the visual evidence required for the current
+action [4, 5]. ViT attention can concentrate on high-norm
+1
+arXiv:2612.16444v1  [cs.CV]  10 Dec 2026
+
+
+tokens in low-information regions [6], while positional bias
+and attention sinks in VLM language backbones can inflate
+scores for irrelevant or padding tokens [7]. Visual sinks have
+also been observed in SigLIP-based models [8], and SigLIP2
+exhibits localized high-norm outliers [9]. Such tokens can
+encode global context rather than local spatial detail [8],
+so a high attention score alone does not establish action
+relevance. We therefore use task semantics as a spatial prior.
+We propose FocalRoute, a unified framework comprising an
+offline, task-conditioned token-annotation pipeline, a Visual
+Token Selector branch that preserves task-relevant detail,
+and a Visual Token Aggregator branch that compresses
+broader visual context.
+To obtain task-relevant token supervision, we develop
+an offline annotation pipeline combining sparse semantic
+grounding with image segmentation. We localize the object,
+goal, gripper, and arm in sampled frames using Qwen3-VL-
+8B [10], then use SAM ViT-H [11] to segment these regions
+independently in each view. From the resulting masks, we
+derive token-level supervision and calibrate the selection
+budget according to retained annotation mass, without invok-
+ing a language model on every frame.
+Using this supervision, we design the Visual Token Selec-
+tor branch to allocate the calibrated selection budget jointly
+across camera views. Conditioning selection on the current
+observation and instruction allows the number of retained
+tokens from each camera to change as the task progresses,
+accommodating shifts between scene-level spatial relation-
+ships and wrist-view interaction details. We apply semantic
+supervision to labeled samples and retain the action objective
+throughout training.
+To retain information beyond the selected tokens, we
+introduce the Visual Token Aggregator branch. We learn
+instruction-conditioned weighted combinations of all valid
+visual tokens through the action objective, yielding a com-
+pact representation of broader scene context. Combining
+selected and aggregated tokens shortens the policy’s visual
+prefix. Figure 1 summarizes the resulting accuracy–latency
+trade-off.
+Our contributions are threefold:
+• Task-conditioned token annotation. We develop an of-
+fline annotation pipeline that converts sparse task ground-
+ing into spatial masks for token supervision and selection-
+budget calibration.
+• Cross-view visual token selection. We design the Vi-
+sual Token Selector branch for semantically guided, task-
+dependent token allocation across camera views under a
+fixed budget.
+• Instruction-conditioned visual token aggregation. We
+introduce the Visual Token Aggregator branch to retain a
+compact, instruction-conditioned representation of broader
+visual information alongside the selected tokens.
+2. Related Work
+Vision-Language-Action Models.
+OpenVLA grounds
+robot actions in images and instructions [1]; OpenVLA-OFT
+improves efficiency through parallel action-chunk decod-
+ing [12]. π0 and π0.5 use flow-based action experts [2, 3],
+while GR00T N1 couples vision–language reasoning with
+diffusion-based control [13]. InternVLA-A1.5 integrates
+latent foresight with language understanding for composi-
+tional generalization [14], while LingBot-VLA 2.0 scales
+cross-embodiment pretraining for whole-body control [15].
+Visual Token Compression for VLA Models.
+Visual
+compression reduces the sequence processed by the pol-
+icy backbone through token selection, merging, or aggre-
+gation. DynamicViT learns sparse selection [16], FastV
+uses attention-based pruning [17], and ToMe merges similar
+tokens [18]. TokenLearner learns compact aggregates [19],
+while VisionZip combines dominant tokens with compressed
+contextual features [20].
+For VLA policies, token relevance also varies across
+network layers and control steps. Training-free methods
+exploit these internal and temporal signals: VLA-Pruner
+combines semantic saliency with smoothed action rele-
+vance [21], and SAFE-Pruner supplements shallow atten-
+tion with deep-layer saliency transferred from previous full-
+context key timesteps [22].
+VLA-Cache reuses KV for
+minimally changed tokens while recomputing task-relevant
+ones [23]. SQAP-VLA jointly designs quantization and
+pruning to accommodate low-bit attention distortion [24].
+Learned compression takes several forms. LightVLA gen-
+erates token-selection queries from visual–language cross-
+attention and uses Gumbel–softmax to train discrete token
+choices jointly with the policy, retaining the selected to-
+kens’ original position IDs [25]. GridS instead predicts
+task-driven continuous sampling coordinates and interpo-
+lates their features from the four neighboring grid locations,
+allowing both sampling positions and policy parameters to
+be optimized end to end [26]. VLA-ACL keeps the pol-
+icy frozen and trains a scorer through action consistency
+with full-context predictions, retaining a fixed number of
+tokens per view [27]. BFA++ uses offline token- and camera-
+level labels to learn hierarchical multi-view pruning [28].
+Beyond pruning, Compressor-VLA reconstructs instruction-
+guided semantic and spatial tokens through two compres-
+sion pathways [29]. ThinkProprio combines language- and
+proprioception-guided selection with a single global context
+token obtained by projecting the mean visual feature [30].
+FocalRoute uses sparse task-conditioned annotations both
+to supervise token selection and to calibrate its budget before
+training. A single instruction-conditioned Selector shares
+this budget across views, allowing their token counts to
+change during manipulation without camera-level labels or
+2
+
+
+FocalRoute Framework
+(a)
+Oﬄine annotation and budget calibration
+Multi-view demonstration frames
+View 1
+View 2
+“Insert the plug into your charging port.”
+Qwen3-VL-8B
+SAM ViT-H
+Role grounding
+Object and goal
+Gripper and arm
+Role segmentation
+Box prompts
+Per-view masks
+Role-weighted
+token scores
+Before top-K
+truncation
+Budget calibration
+Sets selected and aggregated token counts automatically before training.
+Sparse positive targets
+Top-K tokens with
+mask support
+Positive token
+View 1
+View 2
+Illustrative positive tokens
+(b)
+Task-conditioned cross-view routing
+View 1
+View 2
+Frozen image encoding
+Vision encoder
++ projector
+Shared
+conditioning
+Visual + view ID + text
+Task instruction
+Tokenizer
+Visual Token Selector
+Scoring
+MLP
+Cross-view
+top-k
+Native token grids
++
+View 1 · 14
+View 2 · 18
+Visual Token Aggregator
+All valid visual tokens
+including selected tokens
+Assignment
+MLP
+Aggregated tokens
+(c)
+VLA backbone policy
+Compressed preﬁx
+Selected Text Aggregated
+LLM backbone
+Action expert
+Action chunk
+Training only
+Instruction tokens
+Forward path
+Sparse selector supervision
+Figure 2. FocalRoute: offline annotation and joint cross-view policy training. (a) Qwen3-VL-8B and SAM ViT-H provide sparse token
+supervision; offline budget determination combines annotation-based selection calibration with an input-size-based aggregation rule. (b)
+Cross-view selection and aggregation are jointly trained with the policy using action loss and sparse selector supervision. (c) The compressed
+prefix is fed into the VLA backbone for action prediction, enabling integration with different mainstream VLA architectures.
+fixed per-view quotas. Selected tokens are preserved along-
+side multiple instruction-conditioned aggregated tokens, re-
+taining explicit visual detail and a compact representation
+of scene context. The router and language/action backend
+are jointly adapted using token supervision and the action
+objective.
+3. Method
+FocalRoute combines offline semantic annotation with
+instruction-conditioned cross-view routing to compress vi-
+sual inputs before the VLA backbone (Fig. 2). The Visual
+Token Selector (Selector) preserves individual visual tokens,
+while the Visual Token Aggregator (Aggregator) represents
+broader context through learned mixtures. Annotation-based
+selection calibration and an input-size-based aggregation
+rule determine the fixed budget Nvis = Nsel + Nagg; joint
+policy training aligns both branches with action prediction,
+allowing their contents and cross-view allocation to adapt to
+each observation.
+3.1. Task-conditioned token annotation
+We ground four semantic roles—object, goal, gripper,
+and arm—in sparsely sampled demonstration frames using
+Qwen3-VL-8B [10], then segment the proposed regions inde-
+pendently in each view with SAM ViT-H [11]. The resulting
+spatial pseudo-labels provide a task-conditioned prior for
+selection supervision and dataset-level selection-budget cali-
+bration.
+Role-normalized semantic scores.
+Let M (c)
+r (p) be the
+confidence-weighted mask for role r at pixel p in view c,
+aligned with the policy input. Normalizing each role jointly
+across views prevents large regions from dominating by area;
+pooling the weighted relevance then gives token scores:
+u(c)(p) =
+∑︂
+r
+wr
+M (c)
+r (p)
+max(δ, ∑︁
+c′,p′ M (c′)
+r
+(p′))
+,
+αi =
+1
+|Ωi|
+∑︂
+p∈Ωi
+u(c(i))(p),
+(1)
+Here wr weights each role, δ > 0 stabilizes normalization,
+and Ωi covers token i in view c(i). Let F contain tokens
+with sufficient object, goal, or gripper mask coverage. The
+positive set PK = TopKi∈F(αi) contains at most K sup-
+ported tokens; other regions are not explicitly labeled as
+background. Role weights and thresholds are in the supple-
+ment.
+3
+
+
+Chest
+Sel. 22/32
+Agg. 49.6%
+Right armpit
+Sel. 10/32
+Agg. 50.4%
+Sel. 29/32
+Agg. 49.3%
+Sel. 3/32
+Agg. 50.7%
+Sel. 29/32
+Agg. 49.4%
+Sel. 3/32
+Agg. 50.6%
+Sel. 15/32
+Agg. 49.4%
+Sel. 17/32
+Agg. 50.6%
+Sel. 14/32
+Agg. 49.3%
+Sel. 18/32
+Agg. 50.7%
+0
+50
+100
+150
+200
+250
+300
+Observation index
+0
+8
+16
+24
+32
+Selected tokens
+Total selected tokens = 32
+Chest
+Right armpit
+Cross-View Visual Token Routing for Self-Charging
+Figure 3. Dynamic selection with broad cross-view aggregation. During AGIBOT A3 Ultra self-charging, selected-token allocation shifts
+between cameras while aggregation draws almost equally from both. GR00T N1.6 + FocalRoute uses 32 selected and 32 aggregated tokens.
+Five recorded observations align with curves interpolating all 342 selection counts; selected regions retain color and others are dimmed.
+Sel. denotes per-view selections; Agg. denotes aggregation source-weight share. The recorded sequence illustrates routing behavior, with
+closed-loop success reported in Table 4.
+Selection-budget calibration.
+Selection capacity is deter-
+mined by retained semantic score mass. For observation t,
+let T (t)
+n
+contain the highest-scoring min(n, |Ft|) supported
+tokens. Their retained fraction and dataset mean are
+Ct(n) =
+∑︁
+i∈T (t)
+n
+αt,i
+∑︁
+i∈Ut αt,i
+,
+¯C(n) =
+1
+|D+|
+∑︂
+t∈D+
+Ct(n),
+(2)
+where Ut includes all eligible scored positions after annota-
+tion filtering, including sub-threshold boundary tokens, and
+D+ contains observations with nonempty support. Scores
+precede the supervision cap K, so calibration is independent
+of that cap. For mean retention ρ and alignment unit a, we
+choose
+Nsel =
+min
+n∈{a,2a,...}{n : ¯C(n) ≥ρ}.
+(3)
+This criterion measures annotation-based capacity, rather
+than learned selection accuracy or a per-observation retention
+guarantee.
+3.2. Cross-view visual token selection
+To allocate detail across views, we combine each projected
+visual feature xi ∈RD with a learned camera embedding,
+vi = xi + ec(i), and summarize the backbone’s instruction-
+token embeddings by their masked mean q. For π0.5, visual
+features come from SigLIP and its projector [31, 32]. Both
+branches share the representation
+fi = SiLU(Wx LNv(vi) + Wq LNq(q)) ,
+(4)
+where Wx and Wq are learned affine projections and the two
+layer normalizations act on visual and instruction features
+separately.
+Selection across views.
+A two-layer scoring MLP with
+SiLU activation maps fi to si, and the Top-Nsel positions
+are selected jointly from the valid visual-token set V. Thus
+∑︁
+c N (c)
+sel,t = Nsel without imposing a fixed per-view quota.
+Selected features retain their source order; during training,
+a relaxed-sorting straight-through estimator [33] makes the
+discrete choice trainable:
+P ST = P hard + ˜︁P −sg( ˜︁P),
+Zsel = P STV.
+(5)
+Here V stacks vi, while P hard and ˜︁P share the same source-
+ordered rows. Forward values remain exact, with surrogate
+gradients through the relaxation; inference uses discrete
+selection.
+3.3. Instruction-conditioned
+visual token aggregation
+To preserve context beyond individual selected features, the
+Aggregator predicts instruction-conditioned mixtures over
+4
+
+
+all valid visual tokens. A two-layer assignment MLP with
+SiLU activation maps fi to logits aig for aggregation slot g:
+Aig =
+exp(aig)
+∑︁
+j∈V exp(ajg),
+zg =
+∑︂
+i∈V
+Aigvi.
+(6)
+Each slot normalizes over source tokens, including those
+retained by the Selector. Thus Zagg = [z1, . . . , zNagg] com-
+plements selected detail with cross-view context, without
+predefined semantic roles per slot.
+For Nin = |V| valid input tokens and compression factor
+κ, we set Nagg = a⌈Nin/(κa)⌉. This input-size-based rule
+complements annotation-based selection calibration; both
+capacities are fixed before training, whereas their token con-
+tents depend on the observation.
+3.4. Policy integration and joint training
+For π0.5, the compressed prefix is [Zsel; E; Zagg], where
+E contains instruction-token embeddings.
+Selected, in-
+struction, and action tokens retain their original rotary po-
+sitions [27, 34], preserving their positional relationships;
+aggregated tokens lack unique source coordinates and re-
+ceive new positions after the original action range. With T
+valid instruction tokens and action horizon L, the zero-based
+IDs are
+psel
+h = pjh,
+pE
+j = Nin + j,
+pact
+ℓ
+= Nin + T + ℓ,
+pagg
+g
+= Nin + T + L + g.
+(7)
+Here pjh is the original position of selected token h. The
+language backbone processes the compact prefix once per
+planning step, and its layer-wise KV conditions the action
+expert throughout denoising.
+Joint training.
+We initialize from the pretrained policy and
+jointly optimize the router and full language/action backend
+while freezing the visual encoder and projector. Images and
+positive masks undergo the same geometric augmentation;
+pooled positive scores are then normalized into targets yb,i.
+For pb,i = softmaxi∈V(sb,i), the annotation loss is hb =
+−∑︁
+i yb,i log pb,i. With mb indicating nonzero target mass,
+the globally normalized objective at training step k is
+Lsel =
+∑︁
+b mbhb
+max(1, ∑︁
+b mb),
+L = Lflow + λ(k)Lsel. (8)
+The π0.5 action objective is flow matching [2, 35]: Lflow =
+E∥vθ(xτ, τ | o)−(ϵ−a)∥2
+2, where xτ = (1−τ)a+τϵ, a is
+the demonstrated action chunk, ϵ ∼N(0, I) is noise, and o
+denotes policy conditioning. Semantic guidance is active in
+the first half of training; subsequent updates refine compres-
+sion through action prediction alone. The Aggregator has no
+direct annotation loss, although Selector supervision updates
+their shared features; action gradients propagate through the
+prefix to both branches.
+4. Experiments
+We evaluate FocalRoute with π0.5 on LIBERO and LIBERO-
+Plus, and conduct real-world experiments using π0.5 on the
+AgileX NERO robotic-arm platform and GR00T N1.6 on the
+AGIBOT A3 Ultra humanoid robot. End-to-end inference
+latency of π0.5 and its FocalRoute variants is measured on
+an NVIDIA RTX 4090 GPU and an NVIDIA Jetson AGX
+Orin. We additionally report ablation studies and cross-view
+routing visualizations.
+4.1. Experimental setup
+Benchmarks and evaluation.
+LIBERO [36] covers spa-
+tial, object, goal, and long-horizon generalization through
+four suites of ten tasks each. We evaluate 50 initial states
+per task, giving 2,000 episodes per policy. Local main-
+table results use five denoising steps and report success
+averaged over all episodes. LIBERO-Plus [37] evaluates
+the same trained weights on 10,030 perturbed cases without
+fine-tuning, covering viewpoints, robot states, instructions,
+lighting, backgrounds, noise, and object layouts. Inference
+speedups are measured relative to the dense policy on each
+device.
+Models and adaptation.
+Training uses eight NVIDIA
+A100 GPUs, and LIBERO and LIBERO-Plus success-rate
+evaluations also run on A100 GPUs. Inference latency is
+measured separately on RTX 4090 and Jetson AGX Orin.
+The dense π0.5 policy produces 512 visual tokens from two
+camera views. Our calibrated configuration retains 128 vi-
+sual tokens (96 selected + 32 aggregated); a 64-token con-
+figuration (32 + 32) explores stronger compression. We
+fine-tune the router and full language/action backend for 30k
+updates, preserving source token positions and freezing the
+visual encoder and projector. All annotation-based config-
+urations use Qwen3-VL-8B and SAM ViT-H, with sparse
+semantic supervision during the first half of training. Opti-
+mization and rollout details are provided in the supplement.
+Comparisons.
+We evaluate dense π0.5 locally and repro-
+duce VLA-ACL [27] at matched 64/128-token budgets, mea-
+suring success rates and full-policy latencies. In our VLA-
+ACL reproduction, we train the scorer with a frozen pol-
+icy and fixed per-view quotas; for FocalRoute, we jointly
+adapt the router and policy backend with a shared cross-
+view budget. For VLA-Cache [23], VLA-Pruner [21], and
+SAFE-Pruner, we use the LIBERO success rates reported
+in Table 1 of SAFE-Pruner [22] and measure full-policy
+latencies locally.
+4.2. Simulation evaluations
+Performance on LIBERO.
+FocalRoute retains dense-
+policy performance while removing 75% of the visual tokens:
+5
+
+
+Table 1. Control performance and latency on LIBERO. At matched visual-token budgets, FocalRoute improves success over VLA-ACL,
+particularly on Long, while reducing latency. Latency covers full-policy inference on RTX 4090. Budgets sum both views; K is VLA-ACL’s
+per-view quota. Bold marks the best non-baseline values, including ties.
+Method
+Visual tokens
+(Sel. + Agg.)
+Success Rate (%) ↑
+Latency (ms) ↓
+(Speedup ↑)
+Spatial
+Object
+Goal
+Long
+Avg.
+π0.5
+512
+98.20
+98.80
+98.00
+93.00
+97.00
+27.39 (1.00×)
++ VLA-Cache
+–
+94.80
+96.00
+96.40
+88.20
+93.85
+27.35 (1.00×)
++ VLA-Pruner
+–
+95.80
+97.20
+95.60
+88.00
+94.15
+25.10 (1.09×)
++ SAFE-Pruner
+–
+97.0
+98.8
+96.0
+90.2
+95.5
+25.85 (1.06×)
++ VLA-ACL(K32)
+64 (64 + 0)
+95.60
+97.00
+95.80
+85.20
+93.40
+16.52 (1.66×)
++ VLA-ACL(K64)
+128 (128 + 0)
+97.60
+98.60
+98.00
+92.00
+96.55
+17.25 (1.59×)
++ FocalRoute (Ours)
+64 (32 + 32)
+98.80
+96.60
+95.80
+91.20
+95.60
+15.57 (1.76×)
++ FocalRoute (Ours)
+128 (96 + 32)
+98.20
+98.80
+97.80
+93.40
+97.05
+16.76 (1.63×)
+Table 2. Robustness on LIBERO-Plus. At 128 tokens, FocalRoute exceeds VLA-ACL on average, gaining in Camera and Noise but trailing
+in the other categories. Avg. pools 10,030 perturbed cases. FocalRoute and both VLA-ACL configurations use five denoising steps. The
+original π0.5 is a reference; VLA-ACL is reproduced locally. Bold marks non-baseline best values.
+Method
+Visual tokens
+(Sel. + Agg.)
+Success Rate (%) ↑
+Camera
+Robot
+Language
+Light
+Background
+Noise
+Layout
+Avg.
+π0.5
+512
+71.04
+74.77
+85.82
+95.80
+94.89
+86.51
+85.84
+83.98
++ VLA-ACL(K64)
+128 (128 + 0)
+65.98
+72.32
+85.62
+95.10
+94.89
+82.01
+84.85
+81.81
++ VLA-ACL(K32)
+64 (64 + 0)
+59.79
+62.65
+82.76
+95.10
+89.03
+74.08
+80.00
+76.26
++ FocalRoute (Ours)
+128 (96 + 32)
+73.17
+69.87
+84.06
+91.86
+93.31
+87.20
+81.51
+82.12
++ FocalRoute (Ours)
+64 (32 + 32)
+69.29
+66.39
+81.07
+87.65
+90.33
+83.76
+78.16
+78.65
+the 128-token model achieves 97.05% success, compared
+with 97.00% for dense π0.5 (Table 1). Performance is also
+consistent across suites: Spatial and Object match the base-
+line, while Goal and Long differ by −0.20 and +0.40 per-
+centage points. The main benefit is therefore a shorter visual
+representation with preserved control quality, rather than the
+small aggregate gain over the dense policy. Together with
+its 1.63× inference speedup, this result supports the default
+128-token budget as a favorable operating point.
+Stronger compression and equal-budget comparisons.
+Reducing the budget to 64 tokens removes 87.5% of the
+dense visual sequence and retains 95.60% success, at the
+lowest latency in Table 1. FocalRoute exceeds VLA-ACL
+by 0.50 and 2.20 percentage points at 128 and 64 tokens,
+respectively, while also yielding lower measured latency at
+each budget. The difference is most pronounced on Long:
+93.40% versus 92.00% at 128 tokens, and 91.20% versus
+85.20% at 64 tokens. The larger gap under strong compres-
+sion suggests that the complete FocalRoute recipe better
+preserves information needed for extended action sequences.
+These equal-budget results compare the full methods; the
+contributions of supervision and aggregation are examined
+in Sec. 4.4.
+Robustness on LIBERO-Plus.
+The 128-token model
+achieves 82.12% success, within 1.86 percentage points of
+the original π0.5 reference despite using only one quarter of
+its visual tokens (Table 2). It also exceeds the equal-budget
+VLA-ACL result of 81.81%. This aggregate comparison
+conceals complementary strengths: FocalRoute performs
+particularly well under camera perturbations (73.17% versus
+65.98%) and sensor noise (87.20% versus 82.01%), gains of
+7.19 and 5.19 points over VLA-ACL. Both categories also
+exceed the original π0.5 reference. The result is consistent
+with a representation that remains useful when visual evi-
+dence changes, although VLA-ACL leads in the other five
+categories.
+Compression exposes a robustness trade-off.
+The 64-
+token model reaches 78.65%, compared with 76.26% for
+VLA-ACL K32 at the same token budget and five denoising
+steps (Table 2). Within FocalRoute, increasing the budget
+from 64 to 128 improves success in all seven categories
+and by 3.47 points overall, versus a 1.45-point gain on stan-
+dard LIBERO. Thus the larger budget offers more protection
+against distribution shift, while the smaller budget favors
+latency. Viewpoint and robot-state perturbations remain the
+most challenging categories for both FocalRoute configura-
+6
+
+
+tions.
+4.3. Real-world evaluations
+Multi-view manipulation with robotic arms.
+On AgileX
+NERO, we evaluate π0.5 on cup placement, plush placement,
+and object sorting (Fig. 4), using a third-person camera and
+two wrist cameras. FocalRoute matches the dense policy’s
+72.67% average success rate using one quarter of its visual to-
+kens (Table 3). Cup placement improves by four percentage
+points, while plush placement and object sorting each decline
+by two. Server-side latency falls from 39.20 to 27.44 ms un-
+der continuous requests, a 30% reduction (1.43× speedup).
+These results extend the accuracy–efficiency trade-off to
+three-view physical manipulation, preserving average suc-
+cess at lower inference cost despite task-specific differences.
+Table 4. Compact visual input supports self-charging. On AGI-
+BOT A3 Ultra, FocalRoute reduces GR00T N1.6 visual tokens by
+80% while success increases from 80% to 86%.
+Method
+Visual tokens
+(Sel. + Agg.)
+Success Rate (%) ↑
+Self-charging
+GR00T N1.6
+320
+80.00
++ FocalRoute 64 (32 + 32)
+86.00
+Humanoid self-charging.
+On the AGIBOT A3 Ultra hu-
+manoid robot, GR00T N1.6 controls insertion of a charging
+plug into the robot’s own port. FocalRoute reduces its visual
+input from 320 to 64 tokens (32 selected + 32 aggregated),
+an 80% reduction, while success rises from 80% to 86%
+(Table 4). Together with NERO, this result supports vi-
+sual compression across two policy backbones and robot
+embodiments, from tabletop manipulation to body-relative
+interaction.
+4.4. Ablation studies
+Table 5. LIBERO ablations of semantic supervision and token
+aggregation. FocalRoute variants use 128 visual tokens and five
+denoising steps. Bold marks the best non-baseline success rates.
+Variant
+Visual tokens
+(Sel. + Agg.)
+Success Rate (%) ↑
+Spatial Object Goal Long Avg.
+π0.5
+512
+98.20 98.80 98.00 93.00 97.00
+w/o annotation 128 (96 + 32)
+97.60 98.60 97.20 91.80 96.30
+w/o Aggregator 128 (128 + 0)
+98.60 97.40 97.00 93.00 96.50
+FocalRoute
+128 (96 + 32)
+98.20 98.80 97.80 93.40 97.05
+Component contributions.
+At 128 tokens (Table 5), Fo-
+calRoute achieves 97.05%, compared with 96.30% for w/o
+annotation and 96.50% for w/o Aggregator. It leads the for-
+mer in all four suites, especially Long (+1.60 points), and
+the latter in three, especially Object (+1.40 points). The
+0.75/0.55-point average gains support the combined recipe:
+semantic guidance prioritizes task-relevant detail, while ag-
+gregation retains a path to broader context.
+Table 6. Cross-view allocation on LIBERO. Fixed (16/view) uses
+semantic supervision and selects exactly 16 tokens from each view.
+Both variants use 64 (32 + 32) tokens and five denoising steps.
+Bold marks the best success rates.
+Allocation
+Visual tokens
+(Sel. + Agg.)
+Success Rate (%) ↑
+Spatial Object Goal Long Avg.
+Fixed (16/view) 64 (32 + 32)
+96.80 97.20 96.20 89.60 94.95
+FocalRoute
+64 (32 + 32)
+98.80 96.60 95.80 91.20 95.60
+Cross-view allocation.
+At 64 tokens (Table 6), joint se-
+lection reaches 95.60% versus 94.95% with fixed quotas.
+Spatial and Long gains of 2.00 and 1.60 points outweigh Ob-
+ject and Goal decreases of 0.60 and 0.40 points. Unlike fixed
+quotas, joint selection can transfer capacity to the view con-
+taining more task-relevant evidence without increasing the
+total budget. This flexibility is consistent with the stronger
+spatial and long-horizon performance under the matched
+training budget.
+4.5. Inference efficiency
+Table 7. LLM savings outweigh Router overhead on both GPUs.
+Module-wise and end-to-end latencies (ms) are measured with five
+denoising steps. ViT includes image projection. Speedups are
+relative to the original π0.5 on each device. Bold: best latency and
+speedup values per device, excluding ViT.
+RTX 4090
+Jetson AGX Orin
+Model
+π0.5
++ FocalRoute
+π0.5
++ FocalRoute
+Visual tokens
+512
+128
+64
+512
+128
+64
+ViT (ms)
+4.91
+4.91
+4.91
+26.20
+26.20
+26.20
+Router (ms)
+–
+0.18
+0.16
+–
+0.81
+0.70
+LLM (ms)
+16.25
+5.52
+4.94
+97.87
+31.03
+27.89
+Action Expert (ms)
+6.20
+5.98
+5.36
+28.17
+24.90
+24.34
+Latency (ms) ↓
+27.39 16.76
+15.57 153.27 84.34
+77.57
+Speedup ↑
+1.00× 1.63× 1.76× 1.00× 1.82× 1.98×
+Table 7 reports module-wise inference times for the origi-
+nal π0.5 and its 128/64-token FocalRoute variants on RTX
+4090 and Jetson AGX Orin. It separates ViT (with projec-
+tion), Router, LLM prefix processing, and five-step Action
+Expert denoising, alongside measured end-to-end latency
+and speedup relative to the original policy on each device.
+7
+
+
+Table 3. Lower inference cost at preserved average success on AgileX NERO. FocalRoute retains 72.67% average success with 75%
+fewer visual tokens and 30% lower server-side latency under continuous requests. Avg. is the arithmetic mean of task success rates (%).
+Method
+Visual tokens
+(Sel. + Agg.)
+Success Rate (%) ↑
+Latency (ms) ↓
+(Speedup ↑)
+Cup placement
+Plush placement
+Object sorting
+Avg.
+π0.5
+768
+84.00
+54.00
+80.00
+72.67
+39.20 (1.00×)
++ FocalRoute
+192 (128 + 64)
+88.00
+52.00
+78.00
+72.67
+27.44 (1.43×)
+Pick up the cup and place
+it on the round pad. Use
+right arm.
+Pick up the penguin plush
+toy and place it in the
+basket. Use right arm.
+Sort the black screws into
+the blue basket and the
+yellow cubes into the pink
+basket. Use both arms.
+Figure 4. NERO tasks span rigid, deformable, and multi-object manipulation. The sequences illustrate distinct grasping and placement
+demands, with each dataset instruction paired with four chronological frames.
+Lower latency on both hardware platforms.
+On RTX
+4090, the 128-token model reduces latency from 27.39 ms
+to 16.76 ms (1.63×), while preserving the dense policy’s
+LIBERO success rate. The 64-token model reaches 15.57 ms
+(1.76×), trading 1.45 points of success for a further 1.19 ms
+reduction. The gain is larger on Jetson AGX Orin: latency
+falls from 153.27 ms to 84.34 ms at 128 tokens and 77.57 ms
+at 64 tokens, corresponding to 1.82× and 1.98× speedups.
+Thus the benefit persists on an embedded platform, where
+the 64-token model nearly halves policy latency.
+Savings are concentrated in the language backbone.
+At
+128 tokens, LLM latency decreases by 66.0% on RTX 4090
+and 68.3% on Orin; the 64-token configuration extends these
+reductions to 69.6% and 71.5%. The Router adds only 0.16–
+0.18 ms and 0.70–0.81 ms, respectively. Because compres-
+sion occurs after visual encoding, ViT cost is unchanged.
+FocalRoute shortens the LLM’s visual input without reduc-
+ing image resolution or the number of action-denoising steps.
+The remaining vision and action computation limits the over-
+all speedup and explains the diminishing latency return from
+halving the compressed budget again. Latency covers policy
+inference rather than the complete robot loop; separately
+measured stages are not summed to reconstruct it.
+4.6. Qualitative routing analysis
+Figure 3 illustrates a changing allocation of visual detail
+under a fixed total budget. In the recorded A3 Ultra self-
+charging sequence, the Selector initially assigns more tokens
+to the chest view, reaches an almost chest-only allocation in
+the middle, and shifts toward a more even split later. Chest
+and right-armpit selections span 12–32 and 0–20 tokens,
+respectively, while their sum remains 32. This behavior
+contrasts with a fixed per-camera quota and shows that the
+shared budget responds to the current observation.
+Aggregation exhibits a different pattern: the source-
+weight mass remains close to equally divided between the
+two cameras even when selected-token counts are highly
+asymmetric. The capture therefore illustrates selective detail
+allocation alongside broad cross-view aggregation. These
+weights describe input contributions to aggregated tokens,
+not LLM attention or object-specific slot semantics. The
+visualization comes from a recorded demonstration; closed-
+loop task performance is evaluated separately in Table 4.
+5. Conclusion
+FocalRoute combines semantically guided cross-view selec-
+tion with instruction-conditioned aggregation.
+With 128/64 tokens, it achieves 97.05%/95.60% on
+LIBERO and 1.63×/1.76× speedups on RTX 4090
+8
+
+
+(1.82×/1.98× on Jetson AGX Orin). Robotic-arm tasks
+retain average success with 30% lower latency, while hu-
+manoid self-charging improves from 80% to 86% success
+with 80% fewer visual tokens.
+These results highlight a complementary design: seman-
+tic guidance prioritizes relevant detail, shared cross-view
+selection follows changing visual demands, and aggregation
+retains access to broader context. Their combination aligns
+visual compression with the information needs of robot con-
+trol, supporting efficient VLA deployment.
+References
+[1] Moo Jin Kim, Karl Pertsch, Siddharth Karamcheti, Ted Xiao,
+Ashwin Balakrishna, Suraj Nair, Rafael Rafailov, Ethan Fos-
+ter, Grace Lam, Pannag Sanketi, Quan Vuong, Thomas Kollar,
+Benjamin Burchfiel, Russ Tedrake, Dorsa Sadigh, Sergey
+Levine, Percy Liang, and Chelsea Finn.
+OpenVLA: An
+Open-Source Vision-Language-Action Model. arXiv preprint
+arXiv:2406.09246, 2024.
+[2] Kevin Black, Noah Brown, Danny Driess, Adnan Esmail,
+Michael Equi, Chelsea Finn, Niccolo Fusai, Lachy Groom,
+Karol Hausman, Brian Ichter, Szymon Jakubczak, Tim
+Jones, Liyiming Ke, Sergey Levine, Adrian Li-Bell, Mo-
+hith Mothukuri, Suraj Nair, Karl Pertsch, Lucy Xiaoyang
+Shi, James Tanner, Quan Vuong, Anna Walling, Haohuan
+Wang, and Ury Zhilinsky. π0: A Vision-Language-Action
+Flow Model for General Robot Control.
+arXiv preprint
+arXiv:2410.24164, 2024.
+[3] Physical Intelligence, Kevin Black, Noah Brown, James
+Darpinian, Karan Dhabalia, Danny Driess, Adnan Esmail,
+Michael Equi, Chelsea Finn, Niccolo Fusai, Manuel Y. Gal-
+liker, Dibya Ghosh, Lachy Groom, Karol Hausman, Brian
+Ichter, Szymon Jakubczak, Tim Jones, Liyiming Ke, Devin
+LeBlanc, Sergey Levine, Adrian Li-Bell, Mohith Mothukuri,
+Suraj Nair, Karl Pertsch, Allen Z. Ren, Lucy Xiaoyang Shi,
+Laura Smith, Jost Tobias Springenberg, Kyle Stachowicz,
+James Tanner, Quan Vuong, Homer Walke, Anna Walling,
+Haohuan Wang, Lili Yu, and Ury Zhilinsky. π0.5: a Vision-
+Language-Action Model with Open-World Generalization.
+arXiv preprint arXiv:2504.16054, 2025.
+[4] Sarthak Jain and Byron C. Wallace. Attention is not Explana-
+tion. In Proceedings of the Conference of the North American
+Chapter of the Association for Computational Linguistics
+(NAACL-HLT), pages 3543–3556, 2019.
+[5] Peiju Liu, Jinming Liu, Xipeng Qiu, and Xuanjing Huang.
+Beyond Attention Magnitude: Leveraging Inter-layer Rank
+Consistency for Efficient Vision-Language-Action Models.
+arXiv preprint arXiv:2603.24941, 2026.
+[6] Timoth´ee Darcet, Maxime Oquab, Julien Mairal, and Piotr
+Bojanowski. Vision Transformers Need Registers. In Inter-
+national Conference on Learning Representations (ICLR),
+2024.
+[7] Kai Zhao, Wubang Yuan, Yuchen Lin, Liting Ruan, Xiaofeng
+Lu, Deng-Ping Fan, Ming-Ming Cheng, and Dan Zeng. Atten-
+tion Debiasing for Token Pruning in Vision Language Models.
+arXiv preprint arXiv:2508.17807, 2025.
+[8] Jiayun Luo, Wan-Cyuan Fan, Lyuyang Wang, Xiangteng He,
+Tanzila Rahman, Purang Abolmaesumi, and Leonid Sigal. To
+Sink or Not to Sink: Visual Information Pathways in Large
+Vision-Language Models. In International Conference on
+Learning Representations (ICLR), 2026.
+[9] Xiaoyu Wu, Yifei Wang, Tsu-Jui Fu, Liang-Chieh Chen, Zhe
+Gan, and Chen Wei. Taming Outlier Tokens in Diffusion
+Transformers. arXiv preprint arXiv:2605.05206, 2026.
+[10] Shuai Bai, Yuxuan Cai, Ruizhe Chen, Keqin Chen, Xionghui
+Chen, Zesen Cheng, Lianghao Deng, Wei Ding, Chang Gao,
+Chunjiang Ge, Wenbin Ge, Zhifang Guo, Qidong Huang,
+Jie Huang, Fei Huang, Binyuan Hui, Shutong Jiang, Zhao-
+hai Li, Mingsheng Li, Mei Li, Kaixin Li, Zicheng Lin, Jun-
+yang Lin, Xuejing Liu, Jiawei Liu, Chenglong Liu, Yang Liu,
+Dayiheng Liu, Shixuan Liu, Dunjie Lu, Ruilin Luo, Chenxu
+Lv, Rui Men, Lingchen Meng, Xuancheng Ren, Xingzhang
+Ren, Sibo Song, Yuchong Sun, Jun Tang, Jianhong Tu, Jian-
+qiang Wan, Peng Wang, Pengfei Wang, Qiuyue Wang, Yux-
+uan Wang, Tianbao Xie, Yiheng Xu, Haiyang Xu, Jin Xu,
+Zhibo Yang, Mingkun Yang, Jianxin Yang, An Yang, Bowen
+Yu, Fei Zhang, Hang Zhang, Xi Zhang, Bo Zheng, Humen
+Zhong, Jingren Zhou, Fan Zhou, Jing Zhou, Yuanzhi Zhu,
+and Ke Zhu. Qwen3-VL Technical Report. arXiv preprint
+arXiv:2511.21631, 2025.
+[11] Alexander Kirillov, Eric Mintun, Nikhila Ravi, Hanzi Mao,
+Chloe Rolland, Laura Gustafson, Tete Xiao, Spencer White-
+head, Alexander C. Berg, Wan-Yen Lo, Piotr Doll´ar, and
+Ross Girshick. Segment Anything. In Proceedings of the
+IEEE/CVF International Conference on Computer Vision
+(ICCV), pages 4015–4026, 2023.
+[12] Moo Jin Kim, Chelsea Finn, and Percy Liang. Fine-Tuning
+Vision-Language-Action Models: Optimizing Speed and Suc-
+cess. arXiv preprint arXiv:2502.19645, 2025.
+[13] NVIDIA, Johan Bjorck, Fernando Casta˜neda, Nikita Cher-
+niadev, Xingye Da, Runyu Ding, Linxi “Jim” Fan, Yu Fang,
+Dieter Fox, Fengyuan Hu, Spencer Huang, Joel Jang, Zhenyu
+Jiang, Jan Kautz, Kaushil Kundalia, Lawrence Lao, Zhiqi
+Li, Zongyu Lin, Kevin Lin, Guilin Liu, Edith Llontop, Loic
+Magne, Ajay Mandlekar, Avnish Narayan, Soroush Nasiriany,
+Scott Reed, You Liang Tan, Guanzhi Wang, Zu Wang, Jing
+Wang, Qi Wang, Jiannan Xiang, Yuqi Xie, Yinzhen Xu, Zhen-
+jia Xu, Seonghyeon Ye, Zhiding Yu, Ao Zhang, Hao Zhang,
+Yizhou Zhao, Ruijie Zheng, and Yuke Zhu. GR00T N1: An
+Open Foundation Model for Generalist Humanoid Robots.
+arXiv preprint arXiv:2503.14734, 2025.
+[14] Haoxiang Ma, Junhao Cai, Xiaoxu Xu, Hao Li, Yuyin Yang,
+Yang Tian, Jiafei Cao, Hongrui Zhu, Zherui Qiu, Zhax-
+izhuoma, Yuqiang Yang, Jiaqi Peng, Xueyuan Wei, Yangkun
+Zhu, Jiahao Jiang, Xing Gao, Hanqing Wang, Feng Yuan,
+Kailin Li, Xueyue Zhu, Tai Wang, Yan Ding, Jiangmiao Pang,
+Jia Zeng, Jingjing Zhang, Bowen Zhou, Yao Mu, Chunhua
+Shen, and Weinan Zhang. InternVLA-A1.5: Unifying Un-
+derstanding, Latent Foresight, and Action for Compositional
+Generalization. arXiv preprint arXiv:2607.04988, 2026.
+[15] Wei Wu, Fangjing Wang, Fan Lu, He Sun, Shi Liu, Yunnan
+Wang, Yibin Yan, Yong Wang, Shuailei Ma, Xinyang Wang,
+Yibin Liu, Shuai Yang, Tianxiang Zhou, Kejia Zhang, Lei
+Zhou, Cheng Su, Nan Xue, Bin Tan, Han Zhang, Youchao
+Zhang, Fei Liao, Xing Zhu, Yujun Shen, and Kecheng Zheng.
+9
+
+
+From Foundation to Application: Improving VLA Models in
+Practice. arXiv preprint arXiv:2607.06403, 2026.
+[16] Yongming Rao, Wenliang Zhao, Benlin Liu, Jiwen Lu, Jie
+Zhou, and Cho-Jui Hsieh. DynamicViT: Efficient Vision
+Transformers with Dynamic Token Sparsification. In Ad-
+vances in Neural Information Processing Systems (NeurIPS),
+pages 13937–13949, 2021.
+[17] Liang Chen, Haozhe Zhao, Tianyu Liu, Shuai Bai, Junyang
+Lin, Chang Zhou, and Baobao Chang. An Image is Worth 1/2
+Tokens After Layer 2: Plug-and-Play Inference Acceleration
+for Large Vision-Language Models. In European Conference
+on Computer Vision (ECCV), pages 19–35, 2024.
+[18] Daniel Bolya, Cheng-Yang Fu, Xiaoliang Dai, Peizhao Zhang,
+Christoph Feichtenhofer, and Judy Hoffman. Token Merging:
+Your ViT But Faster. In International Conference on Learning
+Representations (ICLR), 2023.
+[19] Michael S. Ryoo, AJ Piergiovanni, Anurag Arnab, Mostafa
+Dehghani, and Anelia Angelova. TokenLearner: What Can 8
+Learned Tokens Do for Images and Videos? arXiv preprint
+arXiv:2106.11297, 2021.
+[20] Senqiao Yang, Yukang Chen, Zhuotao Tian, Chengyao Wang,
+Jingyao Li, Bei Yu, and Jiaya Jia. VisionZip: Longer is Better
+but Not Necessary in Vision Language Models. In Proceed-
+ings of the IEEE/CVF Conference on Computer Vision and
+Pattern Recognition (CVPR), pages 19792–19802, 2025.
+[21] Ziyan Liu, Yeqiu Chen, Hongyi Cai, Tao Lin, Shuo Yang,
+Zheng Liu, and Bo Zhao. Bridging the Semantic-Action Gap
+in Visual Token Pruning for Efficient VLA Inference. arXiv
+preprint arXiv:2511.16449, 2025.
+[22] Shilin Ma, Chubin Zhang, Changyuan Wang, Yuji Wang, Yue
+Wu, Zixuan Wang, Jingqi Tian, Zheng Zhu, and Yansong
+Tang.
+SAFE-Pruner: Semantic Attention-Guided Future-
+Aware Token Pruning for Efficient Vision-Language-Action
+Manipulation. In European Conference on Computer Vision
+(ECCV), 2026.
+[23] Siyu Xu, Yunke Wang, Chenghao Xia, Dihao Zhu, Tao Huang,
+and Chang Xu. VLA-Cache: Efficient Vision-Language-
+Action Manipulation via Adaptive Token Caching. In Ad-
+vances in Neural Information Processing Systems (NeurIPS),
+2025.
+[24] Hengyu Fang, Yijiang Liu, Yuan Du, Li Du, and Huan-
+rui Yang. SQAP-VLA: A Synergistic Quantization-Aware
+Pruning Framework for High-Performance Vision-Language-
+Action Models. arXiv preprint arXiv:2509.09090, 2025.
+[25] Titong Jiang, Xuefeng Jiang, Yuan Ma, Xin Wen, Bailin
+Li, Kun Zhan, Peng Jia, Yahui Liu, Sheng Sun, and Xian-
+peng Lang. The Better You Learn, The Smarter You Prune:
+Towards Efficient Vision-language-action Models via Differ-
+entiable Token Pruning. In IEEE International Conference
+on Robotics and Automation (ICRA), 2026.
+[26] Yixu Feng, Zinan Zhao, Yanxiang Ma, Chenghao Xia, Cheng-
+bin Du, Yunke Wang, and Chang Xu. See What Matters:
+Differentiable Grid Sample Pruning for Generalizable Vision-
+Language-Action Model. In International Conference on Ma-
+chine Learning (ICML), pages 30552–30578. PMLR, 2026.
+[27] Owen Du, Yang Yue, Jie Zhang, Jiaqi Pi, Chi Bene Chen,
+and Gao Huang. VLA-ACL: Action-Consistent Visual Token
+Pruning for Efficient Vision-Language-Action Models. arXiv
+preprint arXiv:2610.08133, 2026.
+[28] Haosheng Li, Weixin Mao, Zihan Lan, Hongwei Xiong, Hon-
+gan Wang, Chenyang Si, Ziwei Liu, Xiaoming Deng, and
+Hua Chen. BFA++: Hierarchical Best-Feature-Aware Token
+Prune for Multi-View Vision Language Action Model. IEEE
+Robotics and Automation Letters, 11(5):6002–6009, 2026.
+[29] Juntao Gao, Feiyang Ye, Jing Zhang, and Wenjing Qian.
+Compressor-VLA: Instruction-Guided Visual Token Com-
+pression for Efficient Robotic Manipulation. arXiv preprint
+arXiv:2511.18950, 2025.
+[30] Fangyuan Wang, Peng Zhou, Jiaming Qi, Shipeng Lyu,
+Chengyang He, David Navarro-Alarcon, and Guodong Guo.
+Think Proprioceptively: State-Grounded Visual Token Selec-
+tion for VLA Policies. In Conference on Robot Learning
+(CoRL), 2026.
+[31] Xiaohua Zhai, Basil Mustafa, Alexander Kolesnikov, and
+Lucas Beyer. Sigmoid Loss for Language Image Pre-Training.
+In Proceedings of the IEEE/CVF International Conference
+on Computer Vision (ICCV), pages 11975–11986, 2023.
+[32] Lucas Beyer, Andreas Steiner, Andr´e Susano Pinto, Alexan-
+der Kolesnikov, Xiao Wang, Daniel Salz, Maxim Neumann,
+Ibrahim Alabdulmohsin, Michael Tschannen, Emanuele
+Bugliarello, Thomas Unterthiner, Daniel Keysers, Skanda
+Koppula, Fangyu Liu, Adam Grycner, Alexey Gritsenko, Neil
+Houlsby, Manoj Kumar, Keran Rong, Julian Eisenschlos,
+Rishabh Kabra, Matthias Bauer, Matko Boˇsnjak, Xi Chen,
+Matthias Minderer, Paul Voigtlaender, Ioana Bica, Ivana Bal-
+azevic, Joan Puigcerver, Pinelopi Papalampidi, Olivier Henaff,
+Xi Xiong, Radu Soricut, Jeremiah Harmsen, and Xiaohua
+Zhai. PaliGemma: A versatile 3B VLM for transfer. arXiv
+preprint arXiv:2407.07726, 2024.
+[33] Aditya Grover, Eric Wang, Aaron Zweig, and Stefano Ermon.
+Stochastic Optimization of Sorting Networks via Continu-
+ous Relaxations. In International Conference on Learning
+Representations (ICLR), 2019.
+[34] Jianlin Su, Yu Lu, Shengfeng Pan, Ahmed Murtadha, Bo Wen,
+and Yunfeng Liu. RoFormer: Enhanced Transformer with
+Rotary Position Embedding. Neurocomputing, 568:127063,
+2024.
+[35] Yaron Lipman, Ricky T. Q. Chen, Heli Ben-Hamu, Maxim-
+ilian Nickel, and Matt Le. Flow Matching for Generative
+Modeling. In International Conference on Learning Repre-
+sentations (ICLR), 2023.
+[36] Bo Liu, Yifeng Zhu, Chongkai Gao, Yihao Feng, Qiang Liu,
+Yuke Zhu, and Peter Stone. LIBERO: Benchmarking Knowl-
+edge Transfer for Lifelong Robot Learning. In Advances
+in Neural Information Processing Systems (NeurIPS), pages
+44776–44791, 2023.
+[37] Senyu Fei, Siyin Wang, Junhao Shi, Zihao Dai, Jikun Cai,
+Pengfang Qian, Li Ji, Xinzhe He, Shiduo Zhang, Zhaoye Fei,
+Jinlan Fu, Jingjing Gong, and Xipeng Qiu. LIBERO-Plus:
+A Progressive Robustness Benchmark for Visual-Language-
+Action Models. In Proceedings of the IEEE/CVF Conference
+on Computer Vision and Pattern Recognition (CVPR), pages
+38574–38583, 2026.
+10
+
+
+Supplementary Material
+A. Semantic annotation and budget determination
+A.1. Sampling, grounding, and segmentation
+We sample every eighth frame (0, 8, 16, . . .) of each LIBERO episode, yielding 34,918 two-view observations. For each view,
+we provide Qwen3-VL-8B with the image and original task instruction to localize all four roles, without a predefined object
+inventory. Gripper and arm annotations cover palms and fingers, and links and joints, respectively.
+We clip predicted boxes to image boundaries and use them to prompt SAM ViT-H, with a segmentation quality threshold of
+0.55 and no Gaussian context expansion. For each role, we combine instance masks using their confidence weights. Missing,
+degenerate, or unresolvable regions provide no positive supervision.
+A.2. Selection and aggregation budgets
+We align masks with the policy inputs through nearest-neighbor resizing and padding. Each 224 × 224 input corresponds to a
+16 × 16 token grid with 14 × 14 pixels per token, giving 512 valid tokens across two views. We compute role-normalized
+annotation scores with weights (wobject, wgoal, wgripper, warm) = (1.0, 0.6, 0.8, 0.0). Eligible tokens have at least 25% of
+their area covered by the union of object, goal, and gripper masks.
+We calibrate Nsel using untruncated annotation scores and equal observation weights (Table S1). The denominator excludes
+pure-arm positions but includes boundary score mass below the coverage threshold. The smallest budget satisfying 90% mean
+retention and 32-token alignment is Nsel = 96; 80 tokens fail the alignment criterion. At 96 tokens, 82.24% of nonempty
+observations individually achieve 90% retention.
+Table S1. Selection-budget calibration over 34,221 nonempty observations. The retained score at the chosen budget is shown in bold.
+Selected tokens
+32
+64
+80
+96
+128
+Mean retained score (%)
+72.72
+87.90
+91.30
+93.09
+94.35
+Following the main paper’s input-size rule, we allocate one aggregation slot per 16 valid input tokens, rounded up to
+a multiple of 32. Thus Nagg = 32 for 512 inputs, yielding a total budget of 96 + 32 = 128 tokens. The smaller-budget
+configuration uses Nsel = 32 and Nagg = 32, totaling 64 tokens. At inference, the Selector ranks all valid positions by learned,
+instruction-conditioned scores and selects the top-Nsel across views. The Aggregator forms Nagg weighted combinations of
+all valid tokens, including selected ones.
+11
+
+
+B. Training and evaluation settings
+B.1. Policy adaptation and optimization
+We use the optimization and rollout settings in Table S2, jointly training the action and time projections with the policy
+backend.
+Table S2. Training and rollout settings shared by both FocalRoute budgets.
+Setting
+Value
+Training frames / demonstrations
+273,465 / 1,693
+Training updates / global batch size / per-device batch size
+30,000 / 256 / 32
+Training precision
+bfloat16
+Optimizer
+AdamW
+β1, β2, ϵ
+0.9, 0.95, 10−8
+Weight decay / gradient-norm clipping threshold
+10−10 / 1.0
+Learning-rate warmup
+10,000 updates to 5 × 10−5
+Learning rate after warmup
+5 × 10−5
+Semantic loss coefficient λ(k)
+0.01 for k < 15, 000; 0 thereafter
+Input views / resolution / valid visual tokens
+Two / 224 × 224 / 512
+Action chunk length / actions executed before replanning
+10 / 5
+Denoising solver / steps
+Euler / 5
+Evaluation seed / official initial states
+7 / indices 0–49 per task
+Control frequency / initial waiting steps
+20 Hz / 10
+Maximum episode steps: Spatial / Object / Goal / Long
+220 / 280 / 300 / 520
+We set λ(k) = 0 throughout the no-annotation ablation and remove the assignment head in the selector-only ablation.
+B.2. Global normalization of sparse supervision
+Let Sr denote the summed semantic loss over labeled frames on rank r and M the number of nonempty targets across the W
+ranks. We use
+ˆ︁Lr =
+WSr
+max(M, 1).
+(S1)
+This accounts for gradient averaging with unequal label counts. We omit semantic loss when M = 0 and report the global
+mean. Unsupported valid tokens remain in the softmax denominator, without separate binary background supervision.
+B.3. Closed-loop evaluation
+We determine success from the simulator’s task-success signal within the episode limits in Table S2, excluding initial waiting
+steps. Runtime failures are recorded separately from completed success or timeout outcomes. We use robosuite 1.4.1 with
+MuJoCo 3.2.3 and rotate images by 180 degrees before policy preprocessing. For LIBERO-Plus, we preserve each case’s
+prescribed initialization and instruction, including language perturbations.
+We benchmark the NVIDIA Jetson AGX Orin in MAXN power mode with clocks locked. For the NVIDIA RTX 4090, we
+use the default operating mode.
+12
+
+
+C. LIBERO-Plus perturbation breakdown
+We further disaggregate the main-paper results by suite and perturbation category in Table S3.
+Table S3. LIBERO-Plus success rates (%) by suite and perturbation. Cases gives the shared denominator for all four configurations. We
+report case-weighted averages over each suite’s seven perturbation categories and over all 10,030 cases, using the same evaluations as the
+main paper.
+Perturbation
+Cases
+VLA-ACL
+128 tokens
+VLA-ACL
+64 tokens
+FocalRoute
+128 tokens
+FocalRoute
+64 tokens
+Spatial
+Camera Viewpoints
+376
+67.82
+64.10
+74.47
+66.49
+Robot Initial States
+350
+75.14
+70.00
+73.71
+67.14
+Language Instructions
+390
+90.26
+87.18
+90.00
+88.72
+Light Conditions
+292
+97.95
+97.26
+84.93
+84.93
+Background Textures
+258
+97.29
+94.19
+95.35
+95.35
+Sensor Noise
+351
+86.89
+78.92
+93.73
+90.03
+Objects Layout
+385
+96.88
+90.39
+91.69
+88.31
+Spatial Avg.
+2,402
+86.80
+82.35
+85.97
+82.47
+Object
+Camera Viewpoints
+396
+80.30
+70.96
+92.93
+88.38
+Robot Initial States
+398
+69.35
+55.28
+70.60
+64.57
+Language Instructions
+354
+88.70
+87.85
+90.68
+88.14
+Light Conditions
+297
+97.31
+97.64
+98.99
+90.24
+Background Textures
+248
+99.19
+93.95
+97.58
+96.37
+Sensor Noise
+422
+92.89
+86.02
+96.45
+94.55
+Objects Layout
+403
+88.09
+85.36
+85.86
+84.37
+Object Avg.
+2,518
+86.97
+81.10
+89.71
+85.98
+Goal
+Camera Viewpoints
+408
+67.16
+60.29
+70.59
+68.14
+Robot Initial States
+409
+69.44
+61.86
+68.70
+69.93
+Language Instructions
+410
+71.46
+69.76
+69.02
+66.83
+Light Conditions
+279
+89.61
+93.55
+91.40
+89.25
+Background Textures
+281
+89.68
+83.99
+91.46
+88.97
+Sensor Noise
+379
+80.21
+74.41
+79.16
+74.93
+Objects Layout
+425
+67.29
+65.88
+64.00
+62.82
+Goal Avg.
+2,591
+74.99
+71.17
+74.72
+72.87
+Long
+Camera Viewpoints
+419
+49.64
+44.87
+55.85
+54.89
+Robot Initial States
+393
+75.83
+64.38
+66.92
+63.87
+Language Instructions
+383
+93.21
+87.47
+87.99
+81.98
+Light Conditions
+274
+95.26
+91.61
+91.97
+86.13
+Background Textures
+289
+94.12
+85.12
+89.62
+82.01
+Sensor Noise
+449
+69.49
+58.80
+80.18
+76.17
+Objects Layout
+312
+89.74
+79.49
+87.18
+78.53
+Long Avg.
+2,519
+78.92
+70.86
+78.48
+73.64
+Overall Avg.
+10,030
+81.81
+76.26
+82.12
+78.65
+13
+
+
+D. Token-routing visualizations
+D.1. Three-camera selection and aggregation on NERO
+We visualize FocalRoute token selections without state-text conditioning on a NERO SORT demonstration (Figure S1). We
+perform five-step denoising on representative observations. For each view, we preserve the aspect ratio during resizing and pad
+to 224 × 224, yielding a 16 × 16 token grid.
+Third person
+Sel. 51/128
+Sel. 38/128
+Sel. 42/128
+Sel. 19/128
+Sel. 28/128
+Left wrist
+Sel. 40/128
+Sel. 25/128
+Sel. 37/128
+Sel. 92/128
+Sel. 61/128
+Right wrist
+Sel. 37/128
+Sel. 65/128
+Sel. 49/128
+Sel. 17/128
+Sel. 39/128
+Figure S1. Three-view selection on a NERO training demonstration. Each column corresponds to one observation; rows show the
+third-person, left-wrist, and right-wrist views. The 128 selected patches across the three views retain their colors.
+14
+
+
+Figure S2 complements the selection results with the source weights of the 64 aggregated tokens on the same NERO
+observations.
+Third person
+Agg. 33.1%
+Agg. 32.9%
+Agg. 32.8%
+Agg. 32.9%
+Agg. 32.9%
+Left wrist
+Agg. 33.6%
+Agg. 33.4%
+Agg. 33.8%
+Agg. 33.4%
+Agg. 33.5%
+Right wrist
+Agg. 33.3%
+Agg. 33.7%
+Agg. 33.4%
+Agg. 33.7%
+Agg. 33.5%
+0.94
+0.96
+0.98
+1.00
+1.02
+1.04
+1.06
+Mean aggregation weight / uniform weight
+Figure S2. Aggregation-source weights on the matched NERO observations. Colors show source weights averaged over all 64 aggregation
+slots, relative to the uniform weight 1/768. A shared color scale applies to all panels; a value of one equals the uniform source weight.
+Labels report each view’s share of the total aggregation mass. The slot-averaged weights remain close to uniform, ranging from 0.95 to 1.07
+times the uniform weight. Columns and rows correspond to those in Figure S1.
+15
+
+
+D.2. Four-method comparison on matched LIBERO observations
+We compare four methods on observations from FocalRoute rollouts (Figure S3). To match the post-compression budget of
+128 tokens (25% of 512), we use observations at which SAFE-Pruner performs token pruning. For each rollout, we choose the
+last such observation at or before the temporal midpoint. All methods receive identical images, instructions, and states.
+Sel. 31/96
+Spatial: bowl to plate
+Sel. 65/96
+Sel. 64/128
+Sel. 64/128
+Sel. 64/128
+Sel. 64/128
+Sel. 17/128
+Sel. 111/128
+Sel. 31/96
+Goal: bowl onto cabinet
+Sel. 65/96
+Sel. 64/128
+Sel. 64/128
+Sel. 64/128
+Sel. 64/128
+Sel. 13/128
+Sel. 115/128
+Sel. 64/96
+Long: moka pots onto stove
+Sel. 32/96
+Sel. 64/128
+Sel. 64/128
+Sel. 64/128
+Sel. 64/128
+Sel. 42/128
+Sel. 86/128
+Agent view
+Wrist view
+FocalRoute
+Agent view
+Wrist view
+VLA-ACL
+Agent view
+Wrist view
+VLA-Pruner
+Agent view
+Wrist view
+SAFE-Pruner
+Figure S3. Four visual-token compression methods on identical LIBERO inputs. The method groups show FocalRoute, VLA-ACL,
+VLA-Pruner, and SAFE-Pruner from left to right, each with agent and wrist views. Rows correspond to different tasks. FocalRoute selects
+96 tokens across views and adds 32 aggregated tokens (not shown); VLA-ACL and VLA-Pruner select 64 per view, while SAFE-Pruner
+selects 128 across views. Numerical labels report per-view and total selected-token counts.
+For our local π0.5 adaptations of VLA-Pruner and SAFE-Pruner, we replay all preceding planning observations to preserve
+temporal context. We use five denoising steps, the same noise sequence, and pruning after the third prefix layer. VLA-Pruner
+retains all 512 tokens for its first three planning calls, as does SAFE-Pruner on keyframes. In this visualization, we evaluate
+VLA-ACL only for token selection. These qualitative comparisons do not measure keyframe frequency or closed-loop success
+rates, nor do they reproduce the original authors’ published success-rate evaluations.
+16

@@ -1,0 +1,2586 @@
+LONGCONTEXTVLA: SCALING ROBOT MEMORY TO
+HUNDREDS OF IMAGES VIA REASONING
+Ji Woong Kim∗, Ke Wang∗, Ajay Sridhar, Aneesh Muppidi, Marcel Torne, Chelsea Finn
+Stanford University
+jwbkim@stanford.edu
+https://jwbkim.github.io/longcontextvla/
+LongContextVLA
+1
+2
+3
+subtask
+action tokens
+Qwen3.5-4B
+VLM backbone
+Visual memory
+Memory-intensive tasks
+Shell game
+Track the cup
+hiding the object
+Drawer put-away
+Return items based
+on usage counts
+Video-prompted sorting
+Sort by following
+a human video
+200+ frames
+real-time reasoning
+Figure 1: LongContextVLA overview. LongContextVLA is a vision-language-action model that
+reasons over hundreds of images in real time. The model supports up to one million visual tokens
+(13.9k images) with 0.82 s inference latency on a single H100 GPU, enabled by cached inference
+and parallel decoding of reasoning and actions. We evaluate the model on three memory-intensive
+tasks: tracking a hidden object in a shell game, returning objects to drawers based on their usage
+history, and sorting objects by following a human video demonstration.
+ABSTRACT
+Many robot tasks require long-horizon memory, yet most vision-language-action
+(VLA) models condition only on current observations or a small set of past frames.
+We present LongContextVLA, a VLA model that reasons over hundreds of past
+images while maintaining real-time inference speed. Built on Qwen3.5-4B, Long-
+ContextVLA combines dense visual history with reasoning supervision that ex-
+plicitly teaches the policy to interpret past events before generating actions. To
+reduce inference latency, we reuse cached visual features and model states, de-
+code reasoning in parallel, and predict action tokens in groups. In real-robot shell-
+game and drawer put-away tasks, LongContextVLA generalizes to unseen shuffle
+sequences and drawer configurations, achieving an average success rate of 74.4%,
+compared with 44.4% for the strongest competing baseline. Ablation experiments
+show a 23.3-percentage-point improvement over training with subtask supervision
+alone. Separate latency evaluations measure inference times of 381 ms at 258k vi-
+sual tokens (3.6k images) and 824 ms at one million tokens (13.9k images) on a
+single H100 GPU. Finally, we show that the memory context can support visual
+prompting, allowing the robot to infer sorting rules directly from human demon-
+stration videos. Together, our results show that VLAs can reason over long, dense
+visual histories while maintaining real-time inference speed.
+1
+INTRODUCTION
+To realize the vision of general-purpose embodied intelligence, robots must seamlessly incorporate
+dense memory of the past when making decisions and manipulating objects in their surroundings.
+Consider a robot tasked with putting away tools and materials that were retrieved for a project an
+hour prior, or a robot that needs to disinfect all of the surfaces in an environment. Dense, long-term
+∗co-first authorship
+1
+arXiv:2612.03534v1  [cs.RO]  2 Dec 2026
+
+
+memory of past video observations would enable robots to complete tasks like these. However,
+training a generalist long-context policy presents multiple major challenges that have lead many
+prior robotic foundation models to avoid memory altogether (Kim et al., 2024; Black et al., 2025;
+Bjorck et al., 2025). Processing many past frames introduces significant computation burden, while
+robot policies must operate in real-time to generate fast, smooth motions. Moreover, such mem-
+ory introduces an influx of information that significantly complicates the learning problem. In this
+work, we study how to overcome these challenges to scale the context of generalist robot policies to
+hundreds of images.
+Recent works have aimed to develop long-term memory in generalist policies by integrating a small
+number of frames as context or learning to use compressed, e.g. text-based, representations of the
+past, or both. Research on the former has used a handful of strided frames (Ghosh et al., 2024; Torne
+et al., 2026) or carefully selected keyframes (Sridhar et al., 2026; Mark et al., 2026). These methods
+sidestep the computational and learning challenges by using fewer frames of context, but either
+offer only dense, short-term memory from a few seconds or sparse, long-term memory that can miss
+important context. Compressed representations of the past, e.g. through textual summaries, offer an
+avenue for storing task-relevant information over long time-horizons (Torne et al., 2026; Dai et al.,
+2026; Shi et al., 2026; Jang et al., 2025), but also can miss important context that might become
+relevant later and are not directly applicable to tasks that require detailed spatial or visual long-term
+memory. By studying dense, long-context visual memory, we aim to address these shortcomings
+and develop an approach that is applicable to tasks with a wide variety of memory demands.
+To this end, we introduce LongContextVLA (LC-VLA), a vision-language-action (VLA) model
+that can ingest hundreds of visual frames for real-time decision making in memory-intensive tasks.
+Our model is based on Qwen3.5 (Qwen Team, 2026), a vision-language model (VLM) that natively
+supports context lengths of 262K tokens (extendable up to 1M tokens) and is pre-trained on Internet-
+scale data that includes video question answering problems over long sequences of frames. To
+unlock real-time use, we introduce two key design choices. First, since interaction at test-time
+provides streaming video, we cache computation from past images and only run encoding over
+newly received observations, substantially reducing inference costs at each timestep by amortizing
+across time. Second, we use tokenized action chunks with parallel decoding of multiple blocks of
+these tokens to further reduce inference costs under the real-time threshold. Beyond inference speed,
+we must be able to extract relevant information from video, and imitation learning to predict future
+actions is a relatively weak learning signal for end-to-end learning from dense video. We therefore
+train the VLA to reason over its own visual past with past timestamps before predicting what to do
+next in text and predicting actions. This objective teaches the VLA to explicitly understand its past
+before deciding what to do next. This reasoning is decoded in parallel to maintain fast inference.
+We evaluate LongContextVLA in real-robot experiments on memory-intensive tasks, including a
+shell game and a drawer put-away task that requires remembering object-to-drawer associations and
+returning items based on their usage counts. Across unseen shuffle sequences and drawer configu-
+rations, LongContextVLA achieves an average success rate of 74.4%, compared with 44.4% for the
+strongest competing baseline. Ablations show that our model outperforms its subtask-only variant
+by 23.3 percentage points, highlighting the importance of reasoning supervision. Our inference im-
+plementation supports these capabilities at low latency, taking 381 ms at 258k visual tokens (3.6k
+images) and 824 ms at one million tokens (13.9k images) on a single H100 GPU. We also evaluate
+LongContextVLA in simulation via the RoboMME benchmark, where it achieves competitive per-
+formance against existing methods. Finally, we show that the memory context can support visual
+prompting, allowing the robot to infer sorting rules directly from human videos and generalize to
+unseen objects and object counts. Together, these results demonstrate that using long visual context
+is feasible for robotics, with reasoning making the history interpretable and useful, and efficient
+inference enabling real-time operation.
+2
+RELATED WORK
+Compact and Structured Memory. A common approach to robot memory is to summarize past
+observations into representations that are efficient to retain and process. ContextVLA (Jang et al.,
+2025) compresses past observations into a context token, while ReMem-VLA (Li et al., 2026) prop-
+agates information through frame-level and chunk-level recurrent queries. RoboTTT (Jiang et al.,
+2
+
+
+2026) instead stores historical context in fast weights updated during inference. Other approaches
+preserve more explicit semantic structure. MEM (Torne et al., 2026) combines compressed short-
+term video with long-term textual memory, while ConceptGraphs (Gu et al., 2024) constructs open-
+vocabulary 3D scene graphs for perception and planning. These representations support different
+spatial and temporal memory demands, but determine which aspects of past observations remain
+available for future decisions. Our work explores retaining dense visual history, motivated by tasks
+that require detailed motion tracking or recalling visual evidence whose relevance becomes clear
+only later.
+Frame Selection and Memory Retrieval. A complementary approach is to select relevant observa-
+tions or retrieve stored information at decision time. MemER (Sridhar et al., 2026) and Big Picture
+Policies (Mark et al., 2026) use task-relevant keyframes to provide historical context while limiting
+the number of observations processed by the policy. UniMem (Osterberg et al., 2026) combines vi-
+sual keyframes with textual event memory, updating both when its event classifier identifies relevant
+transitions. Rather than selecting images directly, MemoryVLA (Shi et al., 2026) retrieves percep-
+tual and cognitive features from a memory bank and consolidates redundant entries. HALO (Shah
+et al., 2026) uses sparse attention over stored observations and actions, supported by video question-
+answering supervision. These approaches highlight the importance of identifying relevant evidence
+within a long history. LongContextVLA retains a temporally dense sequence of visual observations
+and trains the model to interpret it through timestamped reasoning, supporting tasks that require
+jointly tracking many successive events.
+Memory Supervision and Dense Visual History. Access to history alone does not ensure that
+a policy learns to use it effectively. Prior work introduces additional learning signals through past-
+action prediction (Torne et al., 2025), time-contrastive initialization of memory representations (Koo
+et al., 2026), and reconstruction of salient visual patches (Dashora et al., 2026). These objectives
+encourage policies to preserve and use information beyond what is directly supervised by future ac-
+tions. Closest to our work, concurrent approaches exploit the native video capabilities of pretrained
+VLMs. PonderPounce (Choi et al., 2026) retains episode history in a VLM and asynchronously
+passes continuous representations to a separate action model, with supervision that includes sub-
+goals and demonstration reasoning. SimpleMemVLA (Yin et al., 2026) processes video history and
+conditions an action expert on generated subtask representations. LongContextVLA investigates
+how explicit reasoning over past events improves generalization beyond subtask supervision alone.
+We pair this reasoning objective with parallel reasoning decoding, streaming history caching, and
+grouped action-token prediction, enabling the policy to use hundreds of past images while maintain-
+ing real-time inference.
+3
+LONGCONTEXTVLA
+3.1
+PROBLEM SETUP
+We consider a policy πθ that controls a robot from a long history of visual observations. At each
+decision step t, the policy receives a language instruction ℓ, the robot’s proprioceptive state qt,
+the current left and right wrist images Ileft
+t
+and Iright
+t
+, and a history of top-down images Vt =
+(Itop
+0
+, Itop
+s
+, Itop
+2s , . . . , Itop
+t
+) sampled every s steps from the start of the episode through the current
+step. The full input, in the order consumed by the model, is
+xt =
+Vt, Ileft
+t
+, Iright
+t
+, ℓ, qt
+
+.
+(1)
+Each demonstration step is annotated with three training targets, ordered as reasoning, subtask, and
+action chunk. The reasoning target rt describes the task-relevant events in the visual history and
+how they inform the robot’s next step. We generate these reasoning labels using a separate LLM,
+OpenAI’s Astra model. The subtask ut is a short description of what the robot should do next, such
+as “pick up the block.” Finally, the action chunk At is a sequence of discrete tokens produced by a
+tokenizer that encodes the demonstrated actions over the next H steps. The subtask and action chunk
+are sufficient for the robot to act; the reasoning provides additional supervision for interpreting the
+visual history.
+3
+
+
+Streaming visual memory
+0s
+1s
+2s
+3s
+t 3
+t 2
+t 1
+t
+ : “Lift the cup hiding the ball.” + q t
+  reasoning
+parallel-decoded · 1 forward pass
+“At 2 s, the ball is placed under the middle cup. At 5 s, the middle and right
+cups swap. At 9 s, …”
+  subtask
+“lift the left cup”
+  action tokens
+OAT · groups 1,1,2,4,8,16
+  at:t+H
+VLM backbone
+Qwen3.5-4B · 262K-token context
+cached history · KV + recurrent state reused
+new
+wrist, ,q
+PK
+top-down history
+current left wrist
+current right wrist
+Figure 2: Architecture of LongContextVLA. The model receives a history of top-down images
+from the start of the episode, together with the current wrist images, task instruction, and robot state.
+Only top-down images are retained in the visual history; past wrist images are not included. Cached
+visual features and model states are reused across decisions, so only newly received observations
+are encoded. The model generates timestamped reasoning over its visual history by decoding all
+reasoning tokens in parallel in a single forward pass. The policy then predicts the current subtask
+and generates action tokens in groups, conditioned on the reasoning representations.
+3.2
+REASONING ACROSS MEMORY
+We use three training objectives that differ in how they supervise reasoning over the visual history.
+These objectives are combined into different training mixtures to obtain the model variants evaluated
+in our experiments. We first describe each objective, then specify the training mixture and inference
+procedure for each variant.
+Throughout this section, we use L(y | c) to denote the standard autoregressive cross-entropy loss
+for a target token sequence y = (y1, . . . , yN) given a context c:
+L(y | c) = −
+N
+X
+i=1
+log πθ
+yi | c, y<i
+.
+(2)
+Training objectives.
+1. Subtask supervision. The policy predicts the current subtask ut, followed by the action
+chunk At, both autoregressively:
+Lsub = L(ut | xt)
+|
+{z
+}
+subtask
++ L(At | xt, ut)
+|
+{z
+}
+action
+.
+(3)
+2. Autoregressive memory reasoning. The policy is supervised to generate reasoning rt
+over its visual history, followed by the subtask and action chunk. Each output is predicted
+autoregressively with the preceding outputs in context:
+Lnarr = L(rt | xt)
+|
+{z
+}
+reasoning
++ L(ut | xt, rt)
+|
+{z
+}
+subtask
++ L(At | xt, rt, ut)
+|
+{z
+}
+action
+.
+(4)
+We use this objective during training only; none of our model variants generates reasoning
+autoregressively at inference.
+3. Parallel memory reasoning. To avoid decoding a long reasoning sequence token by to-
+ken, we append a block PK of K reserved tokens to the input. The reasoning tokens are
+predicted from these positions in parallel in a single forward pass, while the subtask and
+4
+
+
+1  Update history
+Append current top-down
+image and cache
+Prompt
+Earlier top-down
+images
+Current top-down
+image (t)
+2  Run decision
+Append further inputs
+and generate actions
+Prompt
+Earlier top-down
+images
+Current top-down
+image (t)
+3  Restore history
+Restore cache
+Prompt
+Earlier top-down
+images
+Current top-down
+image (t)
+4  Next decision
+Append the next
+top-down image
+Prompt
+Earlier top-down
+images
+Current top-down
+image (t)
+PERSISTENT VISUAL HISTORY
+TEMPORARY DECISION COMPUTATION
+Cached
+Save convolution + recurrent states
+Record the KV cache length
+Current
+inputs
+Reasoning
+slots
+Subtask
+Actions
+Wrist images, proprioception, and optional additional instruction
+Next top-down
+image (t+1)
+Cached
+Save states and record KV length
+as in step 1; repeat the cycle.
+Discard the decision’s KV entries
+Figure 3: Reusing the visual history across decisions. (1) We append the current top-down image
+to the cached history, save the convolution and recurrent states, and record the key–value (KV) cache
+length. (2) We append the remaining inputs (current wrist images, proprioception, and any additional
+instruction) along with the reasoning slots, then generate the subtask and actions. These additions
+are temporary and are not retained in the history. (3) We restore the saved states and discard the KV
+entries added during step 2, retaining only the prompt and top-down visual history. (4) We append
+the next top-down image and repeat the cycle. Blue blocks indicate persistent context; purple blocks
+indicate temporary decision-specific computation.
+action chunk are predicted autoregressively:
+Lpar = −
+K
+X
+k=1
+log πθ
+rk
+t | xt, PK
+
+|
+{z
+}
+parallel reasoning
++ L(ut | xt, PK)
+|
+{z
+}
+subtask
++ L(At | xt, PK, ut)
+|
+{z
+}
+action
+.
+(5)
+Here, rk
+t is the k-th reasoning token, with the target sequence padded to length K. Unlike
+the autoregressive reasoning objective, this objective predicts each reasoning token without
+conditioning on preceding reasoning tokens, since all K tokens are decoded at once.
+Model variants and training mixtures.
+We train three variants of the same policy using different
+mixtures of these objectives:
+• Subtask: uses Lsub alone.
+• Subtask + reasoning: samples either Lsub or Lnarr, each with probability 1/2.
+• Full model (ours): samples Lsub, Lnarr, or Lpar, each with probability 1/3.
+The full model therefore has the expected training objective
+Lfull = 1
+3
+Lsub + Lnarr + Lpar
+
+.
+(6)
+Inference.
+Both the subtask and subtask + reasoning variants generate only the subtask and action
+chunk at inference, xt 7→(ut, At). For the latter, autoregressive reasoning provides additional
+training supervision but is not generated at inference. The full model instead uses the reserved
+positions PK to decode reasoning in parallel, followed by autoregressive generation of the subtask
+and action chunk.
+Unless otherwise stated, results reported as ours for the shell game, drawer task, RoboMME, and
+latency evaluations use the full model. The visual prompting task is an exception: it uses a policy
+trained with Lsub alone and generates no reasoning. This experiment evaluates whether the memory
+context can serve as a visual prompt.
+3.3
+ENABLING FAST MODEL INFERENCE
+We reduce inference latency in two ways. First, we cache the visual history so that each decision pro-
+cesses only newly received observations rather than the entire history. Second, we reduce sequential
+5
+
+
+decoding by predicting reasoning tokens in parallel and action tokens in groups. We describe these
+two mechanisms below.
+Caching the visual history.
+Consecutive decisions share almost all of their historical images. We
+therefore place the top-down visual history first in the input and retain its visual features and model
+state between decisions (Fig. 3). For Qwen3.5, this state consists of the key–value caches of full-
+attention layers and the convolution and recurrent states of GatedDeltaNet layers.
+We maintain a persistent cache containing only the top-down visual history, as illustrated in Fig. 3.
+At each decision, we first process the newly received top-down image using this cache. We then save
+the resulting convolution and recurrent states and record the key–value cache length. This check-
+point captures the updated visual history before any further decision-specific inputs are processed.
+Next, we process the current wrist images, proprioception, and additional instruction (optional), fol-
+lowed by the reserved reasoning tokens when using parallel reasoning, and generate the subtask and
+action tokens.
+After sending the predicted actions to the robot, we restore the saved convolution and recurrent
+states and discard all key–value entries added after the recorded length from the earlier step. This
+removes the effects of the decision-specific inputs and outputs while preserving the updated top-
+down history. The next decision appends the next top-down image to this restored cache and repeats
+the process. Only the fixed-size convolution and recurrent states need to be copied; the existing
+history key–value entries remain in place. New tokens still attend to the retained history, so their
+processing cost remains dependent on history length.
+Parallel reasoning and grouped action decoding.
+Caching avoids recomputing the history, but
+generating output tokens one at a time still requires sequential model calls. We reduce this cost
+through parallel reasoning and grouped action prediction. For parallel reasoning, the reserved posi-
+tions are processed together in one forward pass, as described in Section 3.2. The policy then uses
+their contextualized representations to predict the subtask and actions without feeding the predicted
+reasoning words back into the model.
+For actions, we use the ordered action tokenizer (OAT) (Liu et al., 2026a) to encode each continuous
+action chunk as discrete tokens. The policy predicts these tokens in groups, generating all tokens
+within a group in parallel while conditioning on tokens from earlier groups. This reduces the number
+of sequential prediction calls compared with token-by-token decoding. The OAT decoder then re-
+constructs the continuous action chunk in one pass. Specific details regarding such implementation
+details are shown in Appendix D.
+4
+EXPERIMENTS
+We evaluate LongContextVLA on memory-intensive tasks in both real-world and simulation envi-
+ronments. Our experiments address the following key research questions:
+1. How does LongContextVLA compare with existing approaches, and how does reasoning
+supervision affect task performance?
+2. What context lengths can LongContextVLA support for real-time inference speed?
+3. Can models trained to use memory contexts also use human demonstrations as visual
+prompts?
+To address these questions, we design two real-world memory tasks and one visual prompting task.
+We also evaluate memory capabilities in simulation using the RoboMME benchmark (Dai et al.,
+2026).
+We compare our model against competing methods, including π0.7 (Physical Intelligence, 2026),
+MemER (Sridhar et al., 2026), and SimpleMemVLA (Yin et al., 2026). We also compare against the
+two variants of our model described in Section 3.2 to evaluate the impact of reasoning supervision
+on model performance. Below, we describe each task and the generalization conditions used for
+evaluation. Fig. 4 illustrates the task setups and example demonstration frames.
+6
+
+
+(a) Cup Shell Game
+Track the hidden block through five swaps, then reveal it.
+0
+2
+4
+6
+8
+10
+12
+14 s
+t = 0.0 s
+block is visible
+nothing yet
+…
+t = 5.4 s
+swap 3 of 5:
+block to right
+…
+3 s swap 1: block to right
+4 s swap 2: block to middle
+…
+t = 10.5 s
+reach for
+the right cup
+…
+6 s swap 4: block to middle
+7 s swap 5: block to right
+…
+t = 13.0 s
+lift cup,
+reveal block
+…
+7 s swap 5: block to right
+8 s reach for right cup
+Subtask
+Thinking
+(b) Drawer Replacement
+Use pickup history to return the requested object to its original drawer.
+Requests …
+…
+Example request: Return the item picked up the most times.
+t = 80.0 s
+0
+15
+30
+45
+60
+75
+90 s
+1
+2
+3
+4
+5
+6
+t = 6.1 s
+drawer 3 contains
+pepper box
+…
+2 s drawer 1: glue
+4 s drawer 2: eraser
+…
+1
+2
+3
+4
+5
+6
+t = 13.3 s
+drawer 6 contains
+tape
+…
+8 s drawer 4: block
+11 s drawer 5: duck
+…
+1
+2
+3
+4
+5
+6
+t = 26.5 s
+pick up pepper box
+(1st time)
+…
+19 s eraser: 1 pickup
+26 s pepper box: 1 pickup
+…
+1
+2
+3
+4
+5
+6
+t = 88.0 s
+return pepper box
+to drawer 3
+…
+Pepper box: 2 pickups
+Others: at most 1
+Subtask
+Thinking
+(c) Video-Prompted Sorting
+Sort the objects the way the prompt video shows.
+Prompt video (human 10 s), kept in context
+0
+2
+4
+6
+8
+10
+12
+14
+16 s
+t = 2.8 s
+pick up the green block
+…
+t = 4.6 s
+place in left bin
+…
+t = 8.1 s
+place in middle bin
+…
+t = 14.1 s
+place in right bin
+Subtask
+No thinking: the prompt video stays in context
+Figure 4: Real-robot tasks. Selected demonstration frames with example subtask and reasoning
+annotations: (a) shell game, (b) drawer put-away, and (c) video-prompted sorting.
+Shell Game (Memory Task)
+The shell game involves three cups and a single red block. A human
+hides the block under the middle cup, then shuffles the cups five times. The robot must identify the
+cup containing the hidden block after the shuffling ends. This task spans approximately 15 seconds
+and requires the model to remember where the block was initially hidden and track the cup motions
+throughout the sequence.
+Generalization. We evaluate whether the model can identify the correct cup for held-out sequences
+of five shuffles. We also test whether it can generalize to unseen sequences of six shuffles, despite
+being trained only on sequences of five. The cup-shuffle sequences used for training and evaluation
+are listed in Appendix B.
+7
+
+
+Drawer Task (Memory Task)
+The drawer task consists of six drawers, each containing one ob-
+ject. A human removes the objects, places them on the table, and uses them over a sequence of
+interactions. The robot is then asked to return objects to their original drawers based on their usage
+counts. For example, a query may ask the robot to return the item picked up most often or the item
+used n times. When multiple objects reach the same usage count, the user specifies whether to return
+the item that reached that count first or last.
+For each demonstration, four such questions are asked at separate intervals. Specifically, once the
+human finishes interacting with the objects, the first query is issued, and the robot must return the
+requested item to its drawer. After the robot completes this action, a second query is issued, and the
+robot returns the next requested item. This process continues until four items have been returned
+to their drawers. The task ultimately requires remembering object-to-drawer associations while
+tracking counts and temporal order of the occurred events.
+Generalization. We evaluate our model on 30 unseen drawer-object-query combinations. Specifi-
+cally, the initial object-to-drawer arrangements are unseen in the training dataset. In each trial, the
+human takes the items out of the drawers and interacts with them. The robot is then given a specific
+query, such as returning the item that was never used. The drawer-object configuration used for
+training and evaluation are listed in Appendix C.
+Sorting (Visual Prompting Task)
+In this task, we use the memory context to prompt the robot
+with a human demonstration. The setup consists of three bins and three objects on a table. A human
+records a ten-second video demonstrating which bin each object should be placed in. We provide
+this video as the model’s memory context, and the robot must use the demonstration to place each
+object in the correct bin.
+Generalization. We evaluate whether the model can sort up to five objects using the visual prompt,
+despite being trained only to sort three objects.
+Evaluation
+We evaluate our models offline using recorded demos and through real-world robot
+experiments. Offline evaluation measures each model’s ability to generate the correct subtask at
+critical decision points. In the shell game, we evaluate the generated subtask when the model must
+choose the cup containing the hidden block. In the drawer task, we evaluate the generated subtask
+when the model must determine which object to return. In most cases, the generated robot trajectory
+aligns with the generated subtask. Offline evaluation therefore measures subtask prediction accuracy,
+while real-world experiments assess overall task completion, including low-level action execution.
+For offline evaluation of the shell game, we use 150 held-out videos of five-mix combinations and
+100 held-out videos of six-mix combinations. For the drawer task, we use 58 held-out demonstra-
+tions and evaluate all valid queries at each of the four return-query points, yielding 528 test cases.
+At each query point, multiple questions can be valid given the interaction history and the objects
+remaining on the table. This allows us to construct additional test cases beyond the queries recorded
+in the original demonstrations.
+For real-world evaluation of the shell game, we select 30 unseen combinations for each of the five-
+mix and six-mix conditions. For the drawer task, we select 15 unseen drawer-object configurations
+and evaluate two queries per configuration. Since low-level failures could compound across queries,
+we issue a single query per trial to simplify the evaluation. Specifically, for each drawer-object
+configuration, the human performs the interactions, and the robot receives one query. In a separate
+trial, the human repeats the same interactions, and the robot receives a different query. This process
+yields two trials per configuration and thus 30 trials in total. The training demonstrations contain
+four return queries per episode, and thus the models can still answer up to four queries at test time.
+We use a single query per trial here to simplify the evaluation.
+5
+RESULTS
+Q1: How does LongContextVLA compare with competing approaches, and does reasoning
+help?
+As shown in Fig. 5, LC-VLA outperforms all other methods across all tasks when general-
+izing to unseen configurations. Averaged across the three tasks (Fig. 5g), LC-VLA achieves a 74.4%
+success rate in real-world robot experiments. Its variants, LC-VLA (reason + subtask) and LC-VLA
+8
+
+
+π0.7
+MemER
+Simple
+MemVLA
+LC-VLA
+(subtask)
+LC-VLA
+(reason +
+subtask)
+LC-VLA
+(full, ours)
+0
+25
+50
+75
+100
+30%
+30%
+60%
+53.3%
+60%
+76.7%
+·  n = 30
+(a) Shell game · unseen 5-mix
+π0.7
+MemER
+Simple
+MemVLA
+LC-VLA
+(subtask)
+LC-VLA
+(reason +
+subtask)
+LC-VLA
+(full, ours)
+0
+25
+50
+75
+100
+54.7%
+34.7%
+64%
+55.3%
+51.3%
+84%
+·  n = 150
+(b) Shell game · unseen 5-mix
+π0.7
+MemER
+Simple
+MemVLA
+LC-VLA
+(subtask)
+LC-VLA
+(reason +
+subtask)
+LC-VLA
+(full, ours)
+0
+25
+50
+75
+100
+30%
+36.7%
+43.3%
+36.7%
+33.3%
+70%
+·  n = 30
+(c) Shell game · unseen 6-mix
+π0.7
+MemER
+Simple
+MemVLA
+LC-VLA
+(subtask)
+LC-VLA
+(reason +
+subtask)
+LC-VLA
+(full, ours)
+0
+25
+50
+75
+100
+32%
+37%
+57%
+50%
+47%
+65%
+·  n = 100
+(d) Shell game · unseen 6-mix
+π0.7
+MemER
+Simple
+MemVLA
+LC-VLA
+(subtask)
+LC-VLA
+(reason +
+subtask)
+LC-VLA
+(full, ours)
+0
+25
+50
+75
+100
+13.3%
+33.3%
+30%
+63.3%
+66.7%
+76.7%
+·  n = 30
+(e) Drawer task · unseen combinations
+π0.7
+MemER
+Simple
+MemVLA
+LC-VLA
+(subtask)
+LC-VLA
+(reason +
+subtask)
+LC-VLA
+(full, ours)
+0
+25
+50
+75
+100
+8.5%
+28.3%
+80.5%
+72.5%
+85.6%
+88.3%
+·  n = 528
+(f) Drawer task · unseen combinations
+π0.7
+MemER
+Simple
+MemVLA
+LC-VLA
+(subtask)
+LC-VLA
+(reason +
+subtask)
+LC-VLA
+(full, ours)
+0
+25
+50
+75
+100
+24.4%
+33.3%
+44.4%
+51.1%
+53.3%
+74.4%
+(g) Average across tasks
+π0.7
+MemER
+Simple
+MemVLA
+LC-VLA
+(subtask)
+LC-VLA
+(reason +
+subtask)
+LC-VLA
+(full, ours)
+0
+25
+50
+75
+100
+31.7%
+33.3%
+67.2%
+59.3%
+61.3%
+79.1%
+(h) Average across tasks
+Real-world robot evaluation
+Offline evaluation (larger sample size)
+Figure 5: Main results. We evaluate all models on the shell game task and the drawer task, both
+in unseen environments. The left column (a,c,e) consist of real-world robot results, while the right
+column consist of offline results evaluating the semantic correctness of the model (i.e. correctness
+of the generated subtask) and evaluated at much higher sample sizes. Overall, LC-VLA outperforms
+all other baselines across online and offline evaluations.
+(subtask), rank second and third at 53.3% and 51.1%, respectively, followed by SimpleMemVLA
+(44.4%), MemER (33.3%), and π0.7 (24.4%).
+Comparing the LC-VLA variants, we observe that reasoning helps, with a substantially larger im-
+provement when latent reasoning is included. Specifically, LC-VLA (reason + subtask) improves
+over the subtask-only variant by a modest 2.2 percentage points. With latent reasoning, the full
+LC-VLA model outperforms the subtask-only variant by 23.3 percentage points. One possible ex-
+planation for this substantial improvement is the additional inference computation enabled by the
+latent reasoning tokens.
+Among the competing approaches, SimpleMemVLA scores 11.9 percentage points below LC-VLA
+in offline evaluation and 30 percentage points below it in real-world evaluation. During experiments,
+we observed that SimpleMemVLA produced more accurate subtask predictions than the other base-
+lines, but its low-level actions were less reliable. This limitation may be related to its model design:
+its action expert attends to only a limited number of layers in the VLM backbone, and gradients from
+the action expert directly update the backbone weights. Prior work has shown that such updates can
+be potentially detrimental (Driess et al., 2025).
+Both π0.7 and MemER perform near chance level in the real-world shell game tasks. In the drawer
+task, MemER performs substantially better than π0.7, although its success rate remains low at
+33.3%. For π0.7, we suspect that its aggressive compression of visual history into 256 tokens
+per camera limits its ability to retain the details needed for these tasks. For MemER, we generally
+observed incorrect subtask predictions that led to downstream failures in low-level execution.
+9
+
+
+1
+14
+56
+224
+896
+1.8k
+3.6k
+7.2k 13.9k
+# of top-down images
+144
+1k
+4k
+16k
+65k
+129k 258k 516k
+1M
+# of visual tokens
+.1
+1
+10
+100
+Latency (s)
+.23
+.3
+.5
+1.5
+5.7
+14
+36.6
+115
+370.6
+.26
+.26
+.27
+.28
+.31
+.38
+.54
+.82
+1 s
+1
+56
+896
+1.8k
+3.6k
+7.2k
+13.9k
+# of top-down images
+144
+4k
+65k
+129k
+258k
+516k
+1M
+# of visual tokens
+0
+.25
+.5
+.75
+1
+.227
+.26
+.282
+.312
+.381
+.538
+.824
+1 s
+a) H100 inference latency
+b) H100 cached latency breakdown
+H100 scratch
+H100 cached
+Three-image input (no history)
+Preprocess
+Vision
+History
+Prefill
+Subtask
+Action
+Other
+Figure 6: H100 inference latency versus visual history length. (a) Full recomputation versus
+cached inference; (b) cached inference latency broken down into preprocessing, vision encoding,
+history update, decision prefill, subtask decoding, action decoding, and other overhead. Details of
+each processing stage are provided in Section 5 Q2. Number of top down images are computed
+assuming 72 tokens per image. At one million visual tokens, inference takes 0.82 seconds on a
+single H100 GPU, significantly below the 1 s margin.
+Q2: What context lengths can LongContextVLA support for real-time inference speed?
+Fig.
+6a shows inference latency on a single H100 GPU. Without caching, the cost of a decision grows
+quickly with the visual history, reaching 1.47 s at 16k tokens and 370.6 s at 1M tokens. With our
+streaming cache, a decision costs 258 ms with 14 top-down images and 312 ms with 1,792 images
+(129k tokens, approximately 15 minutes of observation at 2 Hz). The latter is only 85 ms above
+the 227 ms of the history-free input, which contains one top-down image and two wrist images.
+Cached inference remains below 500 ms through the measured 258k-token point (3,584 images,
+approximately 30 minutes of observation at 2 Hz), where a decision takes 381 ms. It reaches 538 ms
+at 516k tokens and 824 ms at 1M tokens (approximately 1.9 hours of observation), an approximately
+450× speedup over full recomputation.
+Fig. 6b breaks down the latency of a control decision into the following stages:
+• Preprocessing and vision encoding: Construct image patches, prompt tokens, and po-
+sitional indices, then encode newly received images into visual features. Features from
+earlier observations are reused.
+• History update: Process each newly completed top-down frame pair, extend the persistent
+history cache, and save the convolution and recurrent states (Fig. 3).
+• Decision prefill: Process the current wrist-image features, proprioception, any additional
+instruction (optional), and reserved reasoning positions. These inputs attend to the cached
+history without recomputing earlier representations.
+• Subtask and action decoding: Generate subtask text sequentially and predict action codes
+in groups.
+• Other: Parallel reasoning readout, reconstruction of continuous actions from action codes,
+and residual overhead, including synchronization and cache restoration.
+Preprocessing and vision encoding together take approximately 29–43 ms across the evaluated his-
+tory lengths, while history update, decision prefill, and output decoding become more expensive as
+the history grows. At 1M tokens, subtask and action decoding account for 430 ms (52%) of the
+total latency, followed by decision prefill at 238 ms and history update at 103 ms. Output decod-
+ing remains the largest component because each sequential prediction call attends over the retained
+history. Further reducing latency at long context lengths could therefore involve reducing the cost
+of accessing this history through KV-cache compaction, sparse attention, or KV-cache quantization,
+while evaluating their effects on task performance.
+10
+
+
+LC-VLA
+(subtask)
+MemER
+π0.7
+LC-VLA
+(subtask)
+MemER
+π0.7
+0
+50
+100
+100%
+100%
+70%
+90%
+80%
+20%
+n = 10
+3 objects · training
+5 objects · unseen
+Figure 7: Video prompting results. We eval-
+uate whether models can follow sorting rules
+demonstrated in a human video.
+Although
+trained to sort three objects, LongContextVLA
+generalizes to sorting five objects, including two
+objects unseen during training.
+Q3: Can models trained to use memory con-
+texts also use human demonstrations as vi-
+sual prompts?
+As shown in Fig.
+7, our re-
+sults show that the memory context can also be
+used to prompt robots with human demonstra-
+tions. An interesting observation is that although
+our model was trained to sort three objects, it
+generalizes to sorting five objects, two of which
+were completely unseen during training. Quan-
+titatively, our LongContextVLA achieves 100%
+success rate in sorting three objects (training dis-
+tribution) and 90% success rate in sorting five
+objects (out-of-distribution). MeMER also per-
+forms well, achieving 100% and 80% in similar
+training and unseen scenarios respectively. Pi0.7
+achieves 70% in the training setting but drops to
+20% with five objects. Despite its strong pick-
+and-place capabilities, it struggles to follow the
+demonstrated sorting assignments. Pi0.7 is inherently not a model inherently capable of understand-
+ing long-form video like Qwen, therefore its video understanding performance may be limited in
+comparison.
+Simulation Results
+We also evaluate our model on the RoboMME benchmark, and the detailed
+results are presented in Appendix A. In this setting, we construct reasoning labels by concatenating
+past subtask labels with timestamps. These reasoning labels can rather be viewed as narration, restat-
+ing the subtask history without introducing information beyond the original annotations. We limit
+ourselves to the labels provided in the dataset to preserve the benchmark’s supervision setting and
+to keep the comparisons fair across other models in the RoboMME benchmark. These experiments
+therefore largely evaluate LongContextVLA’s ability to learn tasks that depend on visual history
+in simulation (aided by narration), rather than whether richer reasoning over that history improves
+performance.
+Before discussing the results, we note an important preface regarding the RoboMME benchmark:
+the provided training trajectories are scripted and contain clean parametric curves and straight-line
+paths with limited coverage. Therefore, the benchmark is not suitable for VLAs that rely on a learned
+action tokenizer (e.g., our LongContextVLA) because such tokenizers will always have a trajectory
+reconstruction error. This reconstruction error almost always leads the robot off its demonstrated
+paths where the policy has little data to recover. Therefore, to combat this, we trained an action
+expert variant of LongContextVLA, which simply has an added action expert on top of the existing
+model with stop-gradient enabled following Driess et al. (2025). The action expert variant generates
+continuous actions, which do not suffer from the quantization error stemming from action tokenizers.
+Our results show that LongContextVLA achieves an average success rate of 25.5% across the 16
+tasks, while the action expert variant scores 43.2%, exceeding MemER by 0.82 percentage points.
+Compared to other VLA variants (excluding the agentic frameworks), our model scores the highest
+among the models that do not utilize a pretrained low-level policy (e.g., π0.5) and do not utilize
+additional training data beyond the provided training dataset. Specifically, the models that score
+above ours include FrameSamp+Modul (Dai et al., 2026), T2Mem (Liu et al., 2026b), PonderPounce
+(Choi et al., 2026), SimpleMemVLA (Yin et al., 2026), and GR-SAC (Zhu et al., 2026). Among
+these, FrameSamp+Modul, T2Mem, and PonderPounce utilize π0.5. While SimpleMemVLA does
+not, the authors confirmed in private correspondence that more data beyond the training set were
+utilized. Considering that GR-SAC uses SimpleMemVLA as a pretrained checkpoint, this model
+also used extra data beyond the training set. Thus, among the models that strictly utilize the training
+dataset provided by RoboMME and do not utilize a pretrained low-level policy, our model achieves
+the highest score in the current standings in RoboMME.
+11
+
+
+6
+CONCLUSION AND FUTURE WORK
+We presented LongContextVLA, a VLA model that can use hundreds of images of context while
+operating in real time. The model can also process much longer context lengths, supporting up to
+one million visual tokens with a latency of 0.82 s. This context length corresponds to 13.9k images
+or approximately four hours of visual observations if sampled at 1 Hz and assuming 72 tokens per
+image. We make these long contexts useful through reasoning supervision and enable fast inference
+through caching and parallel decoding of reasoning and actions. Our results show that reasoning
+over visual history improves generalization to unseen scenarios in challenging memory tasks. We
+also demonstrate that the same memory context can serve as a visual prompt, enabling the robot to
+infer sorting rules from a human demonstration video and apply those rules to unseen object types
+and numbers of objects.
+Our approach has several limitations, which we leave for future work. Parallel decoding can pro-
+duce jumbled reasoning text that contains correct details but lacks the coherence of autoregressively
+generated text. Even so, this reasoning substantially improves task performance. Improving its
+coherence is an interesting direction, and related work has explored approaches such as refining
+reasoning through repeated parallel decoding and generating it in blocks (Fan et al., 2026). Another
+limitation is the short duration of the tasks we explored relative to the length of context the model can
+process. Exploring tasks that extend over hours or days would help us understand how effectively
+the model uses memory at these scales. Finally, extending our approach beyond stationary tabletop
+tasks to mobile manipulation would be interesting, since robots moving through an environment
+naturally encounter greater partial observability and more varied situations that require long-context
+visual memory.
+7
+ACKNOWLEDGMENTS
+This work was supported by Volkswagen and ONR grant N00014-22-1-2621.
+REFERENCES
+Johan Bjorck, Fernando Casta˜neda, Nikita Cherniadev, Xingye Da, Runyu Ding, Linxi Fan,
+Yu Fang, Dieter Fox, Fengyuan Hu, Spencer Huang, et al. Gr00t n1: An open foundation model
+for generalist humanoid robots. arXiv preprint arXiv:2503.14734, 2025.
+Kevin Black, Noah Brown, James Darpinian, Karan Dhabalia, Danny Driess, Adnan Esmail,
+Michael Robert Equi, Chelsea Finn, Niccolo Fusai, Manuel Y. Galliker, Dibya Ghosh, Lachy
+Groom, Karol Hausman, brian ichter, Szymon Jakubczak, Tim Jones, Liyiming Ke, Devin
+LeBlanc, Sergey Levine, Adrian Li-Bell, Mohith Mothukuri, Suraj Nair, Karl Pertsch, Allen Z.
+Ren, Lucy Xiaoyang Shi, Laura Smith, Jost Tobias Springenberg, Kyle Stachowicz, James Tanner,
+Quan Vuong, Homer Walke, Anna Walling, Haohuan Wang, Lili Yu, and Ury Zhilinsky. π0.5: a
+vision-language-action model with open-world generalization. In Joseph Lim, Shuran Song, and
+Hae-Won Park (eds.), Proceedings of The 9th Conference on Robot Learning, volume 305 of
+Proceedings of Machine Learning Research, pp. 17–40. PMLR, 27–30 Sep 2025.
+Suhwan Choi, Jaeyoon Jung, Sungkyung Kim, Yunsung Lee, and Youngjae Yu. Ponderpounce: A
+pretrained mllm as an episode context engine for robot control. arXiv preprint arXiv:2608.24115,
+2026.
+Yinpei Dai, Hongze Fu, Jayjun Lee, Yuejiang Liu, Haoran Zhang, Jianing Yang, Chelsea Finn,
+Nima Fazeli, and Joyce Chai. RoboMME: Benchmarking and understanding memory for robotic
+generalist policies. In Forty-third International Conference on Machine Learning, 2026. URL
+https://openreview.net/forum?id=8m30ogkPk2.
+Nitish Dashora, Douglas Chen, Idan Shenfeld, John Marangola, Pulkit Agrawal, and Max Sim-
+chowitz. Workspace models: Lightweight robotic memory via saliency-driven supervision, 2026.
+URL https://arxiv.org/abs/2609.20820.
+Danny Driess, Jost Tobias Springenberg, Brian Ichter, Lili Yu, Adrian Li-Bell, Karl Pertsch, Allen Z.
+Ren, Homer Walke, Quan Vuong, Lucy Xiaoyang Shi, and Sergey Levine. Knowledge insulating
+12
+
+
+vision-language-action models: Train fast, run fast, generalize better, 2025. URL https://
+arxiv.org/abs/2505.23705.
+Ying Fan, Anej Svete, and Kangwook Lee. Bridging the gap between latent and explicit reasoning
+with looped transformers, 2026. URL https://arxiv.org/abs/2606.31779.
+Dibya Ghosh, Homer Rich Walke, Karl Pertsch, Kevin Black, Oier Mees, Sudeep Dasari, Joey
+Hejna, Tobias Kreiman, Charles Xu, Jianlan Luo, You Liang Tan, Lawrence Yunliang Chen,
+Quan Vuong, Ted Xiao, Pannag R. Sanketi, Dorsa Sadigh, Chelsea Finn, and Sergey Levine.
+Octo: An open-source generalist robot policy. In Robotics: Science and Systems, 2024. URL
+https://doi.org/10.15607/RSS.2024.XX.090.
+Qiao Gu, Ali Kuwajerwala, Sacha Morin, Krishna Murthy Jatavallabhula, Bipasha Sen, Aditya
+Agarwal, Corban Rivera, William Paul, Kirsty Ellis, Rama Chellappa, et al. Conceptgraphs:
+Open-vocabulary 3d scene graphs for perception and planning. In 2024 IEEE International Con-
+ference on Robotics and Automation (ICRA), pp. 5021–5028. IEEE, 2024.
+Huiwon Jang, Sihyun Yu, Heeseung Kwon, Hojin Jeon, Younggyo Seo, and Jinwoo Shin. Con-
+textvla: Vision-language-action model with amortized multi-frame context.
+arXiv preprint
+arXiv:2510.04246, 2025.
+Yunfan Jiang, Yevgen Chebotar, Ruijie Zheng, Fengyuan Hu, Yunhao Ge, Jimmy Wu, Tianyuan
+Dai, Scott Reed, Li Fei-Fei, Yuke Zhu, et al. Robottt: Context scaling for robot policies. arXiv
+preprint arXiv:2607.15275, 2026.
+Moo Jin Kim, Karl Pertsch, Siddharth Karamcheti, Ted Xiao, Ashwin Balakrishna, Suraj Nair,
+Rafael Rafailov, Ethan P Foster, Pannag R Sanketi, Quan Vuong, Thomas Kollar, Benjamin
+Burchfiel, Russ Tedrake, Dorsa Sadigh, Sergey Levine, Percy Liang, and Chelsea Finn. Open-
+VLA: An open-source vision-language-action model. In 8th Annual Conference on Robot Learn-
+ing, 2024. URL https://openreview.net/forum?id=ZMnD6QZAE6.
+Myungkyu Koo, Daewon Choi, Taeyoung Kim, Kyungmin Lee, Changyeon Kim, Younggyo Seo,
+and Jinwoo Shin. HAMLET: Switch your vision-language-action model into a history-aware pol-
+icy. In International Conference on Learning Representations (ICLR), 2026. arXiv:2510.00695.
+Hang Li, Fengyi Shen, Dong Chen, Liudi Yang, Xudong Wang, Jinkui Shi, Zhenshan Bing, Ziyuan
+Liu, and Alois Knoll. Remem-vla: Empowering vision-language-action model with memory via
+dual-level recurrent queries. arXiv preprint arXiv:2603.12942, 2026.
+Chaoqi Liu, Yue Zhao, Haonan Chen, Xiaoshen Han, Jiawei Gao, Ehsan Adeli, and Yilun Du.
+Ordered action tokens for visuomotor policy learning, 2026a. URL https://arxiv.org/
+abs/2607.21670.
+Yize Liu, Huang Huang, Yining Hong, Zijian Du, Zhi Cao, Li Fei-Fei, and Jiajun Wu. T2mem:
+Learning test-time memory for robotics, 2026b. URL https://arxiv.org/abs/2609.
+36720.
+Max Sobol Mark, Jacky Liang, Maria Attarian, Chuyuan Fu, Debidatta Dwibedi, Dhruv Shah, and
+Aviral Kumar. Bpp: Long-context robot imitation learning by focusing on key history frames.
+arXiv preprint arXiv:2602.15010, 2026.
+Lars Osterberg, Maggie Wang, and Mac Schwager. Unimem: Unifying multimodal memory and
+control for vision-language-action models. arXiv preprint arXiv:2608.22869, 2026.
+Physical Intelligence. π0.7: a steerable generalist robotic foundation model with emergent capabili-
+ties. arXiv preprint arXiv:2604.15483, 2026.
+Qwen Team. Qwen3.5: Towards native multimodal agents, February 2026. URL https://qwen.
+ai/blog?id=qwen3.5.
+Rutav Shah, Yisu Li, Femi Bello, Yuke Zhu, and Roberto Mart´ın-Mart´ın. Memory retrieval in
+visuomotor policies for long-horizon robot control. arXiv preprint arXiv:2606.25136, 2026.
+13
+
+
+Hao Shi, Bin Xie, Yingfei Liu, Lin Sun, Fengrong Liu, Tiancai Wang, Erjin Zhou, Haoqiang Fan,
+Xiangyu Zhang, and Gao Huang. Memoryvla: Perceptual-cognitive memory in vision-language-
+action models for robotic manipulation. In International Conference on Learning Representa-
+tions, volume 2026, pp. 18567–18602, 2026.
+Ajay Sridhar, Jennifer Pan, Satvik Sharma, and Chelsea Finn. Scaling up memory for robotic control
+via experience retrieval. In International Conference on Learning Representations, volume 2026,
+pp. 97142–97166, 2026.
+Marcel Torne, Andy Tang, Yuejiang Liu, and Chelsea Finn. Learning long-context diffusion policies
+via past-token prediction. In Conference on Robot Learning (CoRL), 2025. arXiv:2505.09561.
+Marcel Torne, Karl Pertsch, Homer Walke, Kyle Vedder, Suraj Nair, Brian Ichter, Allen Z Ren,
+Haohuan Wang, Jiaming Tang, Kyle Stachowicz, et al. Mem: Multi-scale embodied memory for
+vision language action models. arXiv preprint arXiv:2603.03596, 2026.
+Cheng Yin, Wang Xu, Junpeng Yang, Sikyuen Tam, Hanyu Liu, Yuan Yao, Xiangrui Zeng, Junbo
+Cui, Yequan Wang, Zhouping Yin, and Yankai Lin. SimpleMemVLA: A simple but effective
+native-video memory for vision-language-action models. arXiv preprint arXiv:2609.05533, 2026.
+Dong Zhu, Yue Sun, Jinglun Zhu, Qinyang Jiang, and Ya Wang.
+Gated residual rein-
+forcement learning for vision-language-action models.
+Technical report, Zoellent AI Lab,
+2026. URL https://github.com/zhudongwork/GR-SAC/blob/main/release/
+GR-SAC-Technical-Report.pdf.
+14
+
+
+A
+PER-TASK ROBOMME RESULTS
+Human Performance
+SimpleSG · Oracle
+GroundSG · Oracle
+SimpleSG · Gemini
+SimpleSG · QwenVL
+GroundSG · Gemini
+GroundSG · QwenVL
+TokenDrop · Context
+TokenDrop · Modul
+TokenDrop · Expert
+FrameSamp · Context
+FrameSamp · Modul
+FrameSamp · Expert
+TTT · Context
+TTT · Modul
+TTT · Expert
+RMT · Context
+RMT · Modul
+RMT · Expert
+π0.5
+π0.5 w/ past actions
+SAM2Act+
+MemER
+BinFill
+PickXtimes
+SwingXtimes
+StopCube
+RoboMME
+Per-task success rates
+A
+Counting
+Human (ref.)
+Oracle / GT VLM (ref.)
+Symbolic
+Perceptual
+Recurrent
+Other
+Ours
+OAT: 31.5% · Flow action expert: 53.5%
+0
+25
+50
+75
+100
+0
+25
+50
+75
+100
+0
+25
+50
+75
+100
+0
+25
+50
+75
+100
+Human Performance
+SimpleSG · Oracle
+GroundSG · Oracle
+SimpleSG · Gemini
+SimpleSG · QwenVL
+GroundSG · Gemini
+GroundSG · QwenVL
+TokenDrop · Context
+TokenDrop · Modul
+TokenDrop · Expert
+FrameSamp · Context
+FrameSamp · Modul
+FrameSamp · Expert
+TTT · Context
+TTT · Modul
+TTT · Expert
+RMT · Context
+RMT · Modul
+RMT · Expert
+π0.5
+π0.5 w/ past actions
+SAM2Act+
+MemER
+VideoUnmask
+ButtonUnmask
+VideoUnmaskSwap
+ButtonUnmaskSwap
+B
+Permanence
+2
+10
+36
+66
+10
+58
+78
+80
+LongContextVLA
+LongContextVLA (flow action expert)
+OAT: 13.0% · Flow action expert: 38.5%
+0
+25
+50
+75
+100
+0
+25
+50
+75
+100
+0
+25
+50
+75
+100
+0
+25
+50
+75
+100
+Human Performance
+SimpleSG · Oracle
+GroundSG · Oracle
+SimpleSG · Gemini
+SimpleSG · QwenVL
+GroundSG · Gemini
+GroundSG · QwenVL
+TokenDrop · Context
+TokenDrop · Modul
+TokenDrop · Expert
+FrameSamp · Context
+FrameSamp · Modul
+FrameSamp · Expert
+TTT · Context
+TTT · Modul
+TTT · Expert
+RMT · Context
+RMT · Modul
+RMT · Expert
+π0.5
+π0.5 w/ past actions
+SAM2Act+
+MemER
+PickHighlight
+VideoRepick
+VideoPlaceButton
+VideoPlaceOrder
+C
+Reference
+32
+74
+10
+46
+4
+22
+6
+12
+LongContextVLA
+LongContextVLA (flow action expert)
+OAT: 27.5% · Flow action expert: 33.0%
+0
+25
+50
+75
+100
+0
+25
+50
+75
+100
+0
+25
+50
+75
+100
+0
+25
+50
+75
+100
+Human Performance
+SimpleSG · Oracle
+GroundSG · Oracle
+SimpleSG · Gemini
+SimpleSG · QwenVL
+GroundSG · Gemini
+GroundSG · QwenVL
+TokenDrop · Context
+TokenDrop · Modul
+TokenDrop · Expert
+FrameSamp · Context
+FrameSamp · Modul
+FrameSamp · Expert
+TTT · Context
+TTT · Modul
+TTT · Expert
+RMT · Context
+RMT · Modul
+RMT · Expert
+π0.5
+π0.5 w/ past actions
+SAM2Act+
+MemER
+MoveCube
+InsertPeg
+PatternLock
+RouteStick
+D
+Imitation
+22
+28
+10
+18
+22
+40
+56
+46
+LongContextVLA
+LongContextVLA (flow action expert)
+OAT: 30.0% · Flow action expert: 48.0%
+0
+25
+50
+75
+100
+0
+25
+50
+75
+100
+0
+25
+50
+75
+100
+0
+25
+50
+75
+100
+Success rate (%)
+22
+58
+0
+8
+42
+64
+56
+62
+LongContextVLA
+LongContextVLA (flow action expert)
+T²Mem
+PonderPounce
+SimpleMemVLA (extra data used)
+GR-SAC
+3-tier Astra
+Embodied-Astra
+MEMI-Astra-Act
+Astra-Guide
+Code-as-Memory
+T²Mem
+PonderPounce
+SimpleMemVLA (extra data used)
+GR-SAC
+3-tier Astra
+Embodied-Astra
+MEMI-Astra-Act
+Astra-Guide
+Code-as-Memory
+T²Mem
+PonderPounce
+SimpleMemVLA (extra data used)
+GR-SAC
+3-tier Astra
+Embodied-Astra
+MEMI-Astra-Act
+Astra-Guide
+Code-as-Memory
+T²Mem
+PonderPounce
+SimpleMemVLA (extra data used)
+GR-SAC
+3-tier Astra
+Embodied-Astra
+MEMI-Astra-Act
+Astra-Guide
+Code-as-Memory
+Agentic (separate leaderboard track)
+Figure 8: RoboMME per-task success rates (%). Each panel shows one of the sixteen tasks,
+grouped by memory category into rows: (A) counting, (B) permanence, (C) reference, and (D)
+imitation.
+Fig. 8 reports LongContextVLA’s performance across the 16 tasks in RoboMME (Dai et al., 2026)
+along with prior baselines. All the other benchmark numbers were pulled from existing benchmark
+values.
+15
+
+
+B
+SHELL GAME DATA
+B.1
+SHELL GAME: SEQUENCE CONFIGURATIONS
+We number the cup positions from right to left in the camera view: 1 (right), 2 (middle), and 3
+(left) such that from the human’s perspective the numbering is natural (increasing from left to right
+from the human’s perspective). A sequence lists the hidden block’s initial position followed by its
+position after each swap. Thus, five swaps give six entries and six swaps give seven; every sequence
+starts at position 2. Repeated entries mean that the other two cups were exchanged while the block
+stayed in place. The final entry identifies the correct cup.
+3
+2
+1
+Figure 9: Cup-position numbering in the camera view: 1 = right, 2 = middle, 3 = left.
+The dataset contains 92 five-swap training sequences, 150 held-out five-swap sequences (used for
+offline evaluations, see Section 5), and 100 held-out six-swap sequences (also used for offline evalu-
+ations, see Section 5). The two five-swap sets are disjoint. Real-robot evaluation uses 30 sequences
+from each corresponding offline set, listed separately below.
+Five-swap training sequences (92).
+2→1→2→1→3→2
+2→1→1→1→2→3
+2→2→3→3→1→1
+2→3→3→2→1→2
+2→1→2→1→1→3
+2→1→1→1→1→2
+2→2→3→3→2→2
+2→3→3→2→1→3
+2→1→2→2→1→2
+2→1→1→1→1→3
+2→2→3→1→2→1
+2→3→3→2→2→1
+2→1→2→2→1→3
+2→2→1→2→1→3
+2→2→3→1→2→3
+2→3→1→2→1→2
+2→1→2→2→1→1
+2→2→1→2→1→1
+2→2→3→1→3→3
+2→3→1→2→2→2
+2→1→2→2→2→1
+2→2→1→2→2→2
+2→2→3→1→3→1
+2→3→1→2→3→1
+2→1→2→3→1→2
+2→2→1→3→3→3
+2→2→3→1→3→2
+2→3→1→3→3→2
+2→1→2→3→1→1
+2→2→1→3→3→2
+2→2→3→1→1→2
+2→3→1→3→1→2
+2→1→3→1→2→3
+2→2→1→3→1→3
+2→2→3→1→1→3
+2→3→1→3→1→1
+2→1→3→1→3→1
+2→2→1→1→2→1
+2→2→3→1→1→1
+2→3→1→3→2→3
+2→1→3→2→1→3
+2→2→1→1→2→2
+2→2→3→2→1→3
+2→3→1→1→2→1
+2→1→3→2→2→1
+2→2→1→1→1→1
+2→2→3→2→2→1
+2→3→1→1→2→2
+2→1→3→2→3→1
+2→2→2→1→3→2
+2→2→3→2→2→2
+2→3→1→1→2→3
+2→1→3→2→3→2
+2→2→2→2→2→3
+2→2→3→2→3→1
+2→3→1→1→3→1
+2→1→1→2→1→2
+2→2→2→2→3→3
+2→3→3→3→3→3
+2→3→1→1→1→3
+2→1→1→2→1→3
+2→2→2→2→3→2
+2→3→3→3→3→2
+2→3→2→1→3→2
+2→1→1→2→3→3
+2→2→2→3→3→1
+2→3→3→3→1→1
+2→3→2→1→1→2
+2→1→1→2→3→1
+2→2→2→3→3→2
+2→3→3→3→2→1
+2→3→2→1→1→3
+2→1→1→3→3→2
+2→2→2→3→1→3
+2→3→3→1→2→3
+2→3→2→2→2→1
+2→1→1→3→1→2
+2→2→2→3→1→1
+2→3→3→1→3→3
+2→3→2→2→2→2
+2→1→1→3→2→1
+2→2→2→3→2→1
+2→3→3→1→3→1
+2→3→2→2→2→3
+2→1→1→3→2→2
+2→2→2→3→2→2
+2→3→3→1→3→2
+2→3→2→3→3→3
+2→1→1→3→2→3
+2→2→3→3→3→1
+2→3→3→1→1→1
+2→3→2→3→2→2
+16
+
+
+FIVE-SWAP OFFLINE EVALUATION
+The following 150 five-swap sequences do not appear in the training set. Each displayed column is
+an independent list, read from top to bottom.
+2→3→2→3→2→3
+2→3→1→2→3→2
+2→1→1→2→2→3
+2→3→1→2→1→1
+2→3→2→2→1→3
+2→3→1→2→3→3
+2→1→3→2→3→3
+2→3→3→2→2→3
+2→3→1→1→3→3
+2→3→1→2→2→1
+2→1→3→2→2→2
+2→3→3→1→1→3
+2→3→1→2→2→3
+2→3→1→2→1→3
+2→1→3→2→1→2
+2→3→3→1→2→1
+2→3→3→1→1→2
+2→3→3→2→3→2
+2→1→3→1→1→1
+2→2→3→2→2→3
+2→2→3→2→3→2
+2→3→3→2→3→1
+2→1→3→1→3→2
+2→2→3→3→2→3
+2→2→3→1→2→2
+2→3→3→2→2→2
+2→1→3→3→2→2
+2→2→3→3→1→3
+2→2→2→3→1→2
+2→3→3→2→1→1
+2→1→3→3→2→1
+2→2→3→3→1→2
+2→2→2→1→3→1
+2→3→3→1→2→2
+2→1→3→3→1→2
+2→2→2→3→2→3
+2→2→1→3→2→1
+2→3→3→3→2→3
+2→1→3→3→3→2
+2→2→2→3→3→3
+2→1→1→1→1→1
+2→3→3→3→1→3
+2→1→3→3→3→1
+2→2→2→2→1→1
+2→1→1→3→3→1
+2→3→3→3→1→2
+2→1→3→3→3→3
+2→2→2→1→1→2
+2→1→3→2→1→1
+2→3→3→3→3→1
+2→1→2→3→2→3
+2→2→2→1→2→2
+2→1→3→3→1→3
+2→2→3→2→3→3
+2→1→2→3→2→1
+2→2→2→1→2→1
+2→1→2→2→2→2
+2→2→3→2→1→1
+2→1→2→3→3→2
+2→2→1→1→1→2
+2→3→2→3→3→1
+2→2→3→3→2→1
+2→1→2→2→3→2
+2→2→1→1→3→3
+2→3→2→1→2→3
+2→2→3→3→3→3
+2→1→2→2→3→1
+2→2→1→1→2→3
+2→3→1→3→1→3
+2→2→2→2→3→1
+2→1→2→2→3→3
+2→2→1→3→2→3
+2→3→3→2→3→3
+2→2→2→2→1→3
+2→1→2→2→2→3
+2→2→1→3→2→2
+2→3→3→3→2→2
+2→2→2→2→1→2
+2→1→2→1→1→1
+2→2→1→3→1→2
+2→2→3→2→1→2
+2→2→2→1→1→1
+2→1→2→1→3→1
+2→2→1→2→2→3
+2→2→3→3→3→2
+2→2→2→1→1→3
+2→1→2→1→3→3
+2→2→1→2→2→1
+2→2→2→2→2→2
+2→2→2→1→3→3
+2→1→2→1→2→3
+2→1→1→3→1→1
+2→2→1→1→3→1
+2→2→2→1→2→3
+2→1→2→1→2→1
+2→1→1→2→2→2
+2→2→1→2→3→1
+2→2→1→1→1→3
+2→3→2→3→1→1
+2→1→1→2→2→1
+2→1→1→1→2→1
+2→2→1→1→3→2
+2→3→2→3→1→3
+2→1→3→2→2→3
+2→1→1→2→1→1
+2→2→1→3→1→1
+2→3→2→3→1→2
+2→1→3→1→1→3
+2→1→3→1→3→3
+2→2→1→3→3→1
+2→3→2→2→3→2
+2→1→3→1→1→2
+2→1→2→3→1→3
+2→2→1→2→3→2
+2→3→2→2→3→1
+2→1→3→1→2→2
+2→1→2→1→1→2
+2→2→1→2→3→3
+2→3→2→2→3→3
+2→1→3→1→2→1
+2→3→2→3→2→1
+2→2→1→2→1→2
+2→3→2→2→1→1
+2→1→3→3→2→3
+2→3→2→3→3→2
+2→1→1→1→3→2
+2→3→2→2→1→2
+2→1→3→3→1→1
+2→3→2→1→3→1
+2→1→1→1→3→1
+2→3→2→1→1→1
+2→1→2→3→2→2
+2→3→2→1→2→1
+2→1→1→1→3→3
+2→3→2→1→3→3
+2→1→2→3→3→1
+2→3→1→1→1→1
+2→1→1→1→2→2
+2→3→2→1→2→2
+2→1→2→3→3→3
+2→3→1→1→3→2
+2→1→1→3→1→3
+2→3→1→1→1→2
+2→1→2→1→2→2
+2→3→1→3→2→2
+2→1→1→3→3→3
+2→3→1→3→2→1
+2→3→1→3→3→1
+2→1→1→2→3→2
+2→3→1→3→3→3
+17
+
+
+SIX-SWAP OFFLINE AND REAL-ROBOT EVALUATION
+All training sequences contain five swaps. The following 100 six-swap sequences evaluate general-
+ization to a longer shuffle sequence.
+Six-swap offline sequences (100).
+2→3→2→1→3→2→1 2→1→1→1→2→2→1 2→1→3→1→1→3→1 2→2→3→1→2→1→2
+2→3→3→2→1→1→3 2→1→2→1→1→1→3 2→3→1→2→2→2→2 2→1→2→2→1→1→3
+2→3→1→3→2→2→1 2→1→2→3→2→1→2 2→1→1→3→1→2→1 2→3→3→1→3→2→3
+2→3→2→1→1→3→2 2→1→3→2→2→1→3 2→2→1→3→1→3→1 2→3→2→1→2→3→3
+2→3→1→2→3→1→2 2→1→3→3→3→3→1 2→2→1→3→3→2→1 2→1→3→1→1→2→1
+2→2→3→3→1→2→3 2→2→2→2→1→1→1 2→3→3→1→1→2→2 2→3→1→2→2→2→1
+2→2→1→3→1→3→2 2→3→1→1→3→1→2 2→2→2→1→2→1→3 2→1→1→2→2→1→3
+2→2→3→1→3→1→2 2→1→2→2→3→2→2 2→1→1→1→3→1→2 2→3→1→3→2→2→2
+2→2→1→2→3→3→1 2→3→1→2→2→2→3 2→1→2→2→2→3→3 2→3→2→3→3→1→2
+2→2→1→1→3→2→3 2→2→3→1→2→2→3 2→2→1→1→1→2→1 2→3→3→3→1→3→3
+2→1→2→3→1→3→2 2→3→1→1→2→1→3 2→1→3→1→3→2→3 2→1→2→3→2→3→2
+2→1→3→1→2→3→1 2→3→2→1→2→3→1 2→3→3→1→2→3→2 2→3→1→1→2→3→2
+2→1→2→1→3→2→3 2→3→3→1→1→1→1 2→1→1→3→1→1→3 2→1→1→3→1→3→1
+2→1→1→2→3→3→2 2→1→1→2→3→1→3 2→3→1→1→2→3→3 2→3→2→3→2→2→1
+2→1→3→2→3→1→2 2→3→3→2→2→3→2 2→3→2→2→3→3→2 2→1→1→2→3→3→1
+2→3→1→1→2→2→1 2→2→3→3→3→3→2 2→3→3→1→3→1→2 2→2→3→2→2→3→1
+2→3→1→2→1→2→2 2→1→1→2→1→1→1 2→3→3→2→3→1→3 2→1→2→2→2→1→1
+2→3→2→2→1→1→1 2→2→2→1→3→2→3 2→2→2→2→3→2→3 2→2→3→2→2→1→1
+2→3→2→2→2→1→1 2→2→3→1→1→3→2 2→1→3→2→1→1→2 2→1→2→1→3→3→3
+2→3→2→3→1→1→3 2→1→3→3→1→3→1 2→1→3→3→2→3→2 2→2→3→3→3→2→1
+2→2→1→3→2→3→3 2→2→1→1→3→2→2 2→1→3→2→1→2→1 2→3→3→3→1→3→1
+2→2→1→3→3→3→3 2→1→2→3→1→1→2 2→1→1→3→1→3→2 2→2→3→2→2→1→2
+2→2→2→2→1→2→3 2→1→3→1→3→3→3 2→3→3→2→3→3→3 2→2→2→2→2→2→3
+2→2→2→3→2→2→2 2→3→2→3→2→1→2 2→2→3→1→3→2→3 2→3→2→2→1→1→3
+2→2→3→1→2→3→1 2→2→2→1→3→1→2 2→3→3→2→3→3→1 2→3→1→3→1→3→1
+Real-robot sequences.
+Each real-robot list contains 30 distinct sequences drawn from the corresponding offline set. These
+are evaluation subsets, not additional training sequences.
+Five swaps (30).
+2→2→3→2→3→2
+2→1→1→1→2→2
+2→1→3→3→1→3
+2→1→1→2→2→3
+2→3→1→3→1→3
+2→1→3→1→3→2
+2→3→3→2→3→3
+2→1→2→2→3→1
+2→1→1→1→2→1
+2→1→2→1→3→3
+2→1→2→3→1→3
+2→3→2→2→3→3
+2→3→2→1→2→1
+2→3→2→2→1→1
+2→3→1→1→1→1
+2→3→2→1→3→3
+2→3→1→1→3→2
+2→2→2→3→3→3
+2→3→3→2→1→1
+2→2→2→1→2→2
+2→3→3→3→1→2
+2→2→1→3→2→3
+2→2→3→2→1→1
+2→2→1→3→2→2
+2→2→3→3→2→1
+2→1→3→1→2→2
+2→2→2→2→3→1
+2→1→3→3→1→1
+2→2→1→2→1→2
+2→1→2→3→2→2
+Six swaps (30).
+2→3→2→1→3→2→1 2→1→3→1→1→3→1
+2→3→3→2→1→1→3 2→3→1→2→1→2→2
+2→3→1→3→2→2→1 2→3→2→2→1→1→1
+2→3→2→1→1→3→2 2→3→2→2→2→1→1
+2→3→1→2→3→1→2 2→3→2→3→1→1→3
+2→2→3→3→1→2→3 2→2→1→3→2→3→3
+2→3→1→2→2→2→2 2→2→1→3→3→3→3
+2→2→3→1→3→1→2 2→3→3→1→3→2→3
+2→2→1→2→3→3→1 2→2→2→3→2→2→2
+2→2→1→1→3→2→3 2→2→3→1→2→3→1
+2→1→2→3→1→3→2 2→1→1→1→2→2→1
+2→1→3→1→2→3→1 2→1→2→1→1→1→3
+2→1→2→1→3→2→3 2→1→3→3→2→3→2
+2→1→1→2→3→3→2 2→1→3→2→2→1→3
+2→3→2→2→3→3→2 2→1→3→3→3→3→1
+18
+
+
+C
+DRAWER DATA
+This section lists the drawer configurations, human interaction sequences, and queries used for train-
+ing and evaluation. We first introduce the drawer numbering and notation, then provide the 90
+training demonstrations, 58 offline evaluation demonstrations, and 15 real-robot evaluation configu-
+rations. Each training and offline demonstration contains four recorded return queries. For real-robot
+evaluation, we use two queries per configuration (thus totaling 30 trials), each evaluated in a separate
+trial.
+C.1
+DRAWER NUMBERING AND NOTATION
+The task uses six drawers, each initially containing one object. As shown below, drawers 1–3 form
+the left column and drawers 4–6 form the right column, numbered from top to bottom in the camera
+view.
+1
+2
+3
+4
+5
+6
+Figure 10: Drawer numbering used throughout the configuration tables.
+Each configuration is described by three columns:
+• Interactions: the sequence of human interactions, listed in chronological order using the
+interaction codes below. Repeated codes indicate repeated interactions.
+• Drawers 1–6: the initial object in each drawer, listed in drawer-number order. Objects are
+abbreviated as B (block), D (duck), E (eraser), G (glue), P (pepper box), and T (tape). For
+example, B D E G P T places the block in drawer 1 and the tape in drawer 6.
+• Queries: the return requests, represented by the query codes below. For training and offline
+demonstrations, these are the four recorded queries in chronological order. For real-robot
+configurations, they are the two queries evaluated in separate trials.
+Interaction and query codes are separate: a number in the Interactions column refers to the left-hand
+key below, whereas a number in the Queries column refers to the right-hand key. Each query asks
+the robot to return the matching object to its original drawer.
+For compactness, some interaction codes are grouped into ranges. The listed targets correspond to
+consecutive codes in order. For example, codes 13 and 14 indicate wiping the block and the duck
+with a sponge, respectively. “Mime” denotes a simulated use of glue or tape.
+Code
+Interaction
+1
+Eraser rubs paper card.
+2–7
+Eraser wipes B, cardboard box, D, G, P, T.
+8
+Mime glue on underside of D.
+9
+Mime glue repairing a tear on T.
+10
+Mime glue sealing cardboard box.
+11
+Mime glue sealing seam of P.
+12
+Mime tape sealing cardboard box.
+13–18
+Sponge wipes B, D, E, G, P, T.
+19–24
+Towel wipes B, D, E, G, P, T.
+Code
+Query target
+1
+Exactly 1 use; first to reach 1.
+2
+Exactly 1 use; last to reach 1.
+3
+Exactly 2 uses; first to reach 2.
+4
+Exactly 2 uses; last to reach 2.
+5
+Exactly 3 uses; first to reach 3.
+6
+Exactly 3 uses; last to reach 3.
+7
+Never used.
+8
+Exactly 1 use.
+9
+Exactly 2 uses.
+10
+Exactly 3 uses.
+11
+Used most often.
+Usage counts increase once for each drawer object participating in an interaction. For example,
+wiping the duck with the eraser counts as one use of both objects, whereas wiping the duck with a
+19
+
+
+sponge counts only as one use of the duck. Initial removal from the drawers and subsequent robot
+returns do not count as uses; auxiliary props are not tracked. For queries specifying “first” or “last,”
+we consider objects with the requested usage count at the query moment and select the one that
+reached that count first or last.
+The following tables list the training demonstrations, offline demonstrations, and real-robot config-
+urations in that order. Each table places two configurations side by side to save space; the left and
+right three-column blocks should be read independently.
+20
+
+
+TRAINING DEMONSTRATIONS (90)
+The 90 training and 58 offline demonstrations have disjoint initial drawer arrangements.
+Interactions
+Drawers 1–6
+Queries
+Interactions
+Drawers 1–6
+Queries
+20,18,23,11,19,17,18
+G P D T E B
+10,1,7,9
+13,20,22,6,13,13,20
+E G T B P D
+1,9,7,11
+8,5,19,8
+B P E D T G
+9,11,2,1
+18,9,9,2,23
+T G E B P D
+9,2,11,7
+7,5,2,8
+G D E B P T
+7,10,9,2
+23,6,24,2,18,23
+G B P E D T
+4,8,10,3
+14,6,23,23,13,12,13
+B D E G P T
+1,10,9,7
+17,19,13,17,17,8,16
+B P D G T E
+10,8,4,3
+11,13,20,20,19,18,14
+E P T D G B
+2,7,9,10
+11,13,2,6,19,9,11
+G T P D E B
+7,8,5,9
+23,7,23,8,23,18
+P T B D E G
+11,1,7,9
+3,14,24,22,16,9
+G E T B D P
+2,1,10,9
+7,6,23,7,9
+T E B D G P
+6,9,5,8
+23,5,22,2,22,2
+T P D B G E
+8,6,9,5
+4,2,4,19,12
+T B D P E G
+8,3,4,11
+7,23,4,17,23,14
+D P E B G T
+11,8,3,4
+4,23,19,7,4,13
+E B D T G P
+2,4,11,7
+4,24,6,24,13,9
+B P D T G E
+1,10,9,2
+19,9,2,19,23,9,11
+B D P G E T
+7,4,3,8
+4,14,9,22,20,13,9
+D T B G P E
+2,5,9,7
+2,17,23,7,23,12
+B E T D G P
+8,4,3,10
+2,9,7,2,8
+G B D P E T
+11,7,4,8
+14,18,14,13,2,9,14
+G B T P D E
+7,2,1,10
+11,11,6,2
+T G D B E P
+10,3,8,4
+13,11,14,14,14,24,7
+G E P D T B
+9,2,1,11
+19,9,4,13,9,2
+E P T D B G
+11,4,8,7
+18,21,24,6,4
+D E G B T P
+11,1,9,2
+24,24,18,14,2,6
+G E T P B D
+2,7,11,9
+6,13,8,20,17,20,5
+T G P E D B
+3,8,7,11
+7,13,9,19,9,22
+P E T G D B
+8,5,6,9
+4,5,8,11
+E P T B G D
+4,11,3,8
+23,12,19,14,14,20,11
+B P E T G D
+9,10,7,2
+4,24,2,2
+B T G P D E
+1,9,11,2
+13,8,11,9
+T E P G B D
+2,7,11,1
+20,16,13,19,19,4
+P B T G D E
+11,9,1,2
+19,13,14,8,13,11
+D E B T G P
+3,11,8,4
+5,8,7,2
+E T B D G P
+7,9,1,10
+19,17,13,20,9,19,20
+D P T G E B
+10,1,7,9
+6,2,18,7
+T G E P D B
+1,9,2,11
+13,9,24,19,4,5,13
+T G E D P B
+8,3,11,7
+19,20,20,2,7,14
+B T G D E P
+3,8,10,4
+24,13,13,17,9,17,19
+P T B D G E
+3,11,8,4
+19,18,2,17,14
+B G D E P T
+7,11,1,2
+2,4,8,19,9,17,7
+G E B P D T
+4,3,11,8
+20,9,4,7,19,2
+B P G T D E
+3,7,8,11
+2,4,20,23,14
+T E D B P G
+9,2,1,11
+7,23,23,19,19,12,12
+G D E P B T
+4,11,8,3
+9,7,2,19,13
+D P G B E T
+4,3,10,8
+13,23,13,4,11,8,4
+P B E T G D
+11,7,4,3
+14,18,13,11,19,6,19
+B G T E P D
+2,9,10,1
+13,23,18,18,9,2
+E B P D T G
+9,2,7,11
+16,21,2,9,7
+T D B G E P
+8,10,4,3
+9,24,4,20,20,16
+P E B D G T
+3,8,4,11
+23,17,5,19,4,3
+P D T E B G
+2,10,9,7
+18,13,6,8,17,20,14
+E G D P B T
+9,11,2,1
+13,4,17,11,23,12,14
+P G B D E T
+9,1,11,2
+9,8,9,2
+P D E G B T
+1,7,11,9
+4,24,17,19,2,7,23
+G D E B T P
+10,4,7,8
+11,13,24,2,24,12,11
+G E B D P T
+7,8,3,11
+1,24,20,13,19,17
+E D G P B T
+7,11,2,1
+20,23,23,10,9,23,7
+D T E P B G
+2,7,4,11
+14,13,13,12,12,4,24
+B P D E T G
+4,11,8,3
+11,7,8,4,18,16
+P D G T B E
+11,7,4,8
+19,2,7,9,13,7,8
+B E D G T P
+5,8,7,9
+19,9,9,13,9,6,2
+E B T G P D
+8,6,7,9
+13,23,13,24,11,13
+P G T B D E
+9,2,10,1
+19,14,14,13,9,11,9
+D G E P T B
+10,4,7,8
+4,22,7,8,6,22
+E D P T G B
+7,1,9,2
+9,11,14,13,24,11,14
+E P G T B D
+7,11,4,8
+5,23,17,9,17
+T E D G B P
+1,9,2,11
+19,17,20,13,9,20,20
+P G B T D E
+1,9,7,10
+20,2,20,5,13,20
+E T P B G D
+11,3,8,4
+23,12,2,18,20,18,23
+P T G E B D
+7,9,2,11
+23,4,9,4,23,24,18
+P T G D E B
+11,4,7,8
+13,17,8,14,12,14,19
+G T P E B D
+9,10,1,7
+18,19,14,15,18,17
+E G D T B P
+1,7,11,2
+7,11,14,8,6,20
+P E B D T G
+3,7,8,11
+9,7,23,9,17
+B T P G D E
+4,11,3,8
+6,11,8,19,20,10,13
+B G T P E D
+3,11,7,8
+4,8,11,2,2
+E D T B G P
+11,8,7,4
+4,6,11,20,6,20,9
+T B G E D P
+8,7,6,9
+12,22,12,17,8,17,23
+D B E G T P
+4,8,11,3
+23,11,17,4,2
+P E G T B D
+7,9,11,1
+13,11,6,7,12,11,9
+G D E P T B
+9,7,5,8
+17,4,13,17,19,8,2
+T B P G D E
+10,4,8,7
+8,1,4,2
+G P T E D B
+1,9,11,2
+20,9,7,14,9
+P T B E D G
+10,4,8,3
+14,22,11,4,16
+B E G P T D
+9,11,2,1
+18,8,9,19,13,11,20
+P T D E B G
+4,7,8,10
+4,13,2,17,4,11
+T B E G D P
+8,4,10,7
+21
+
+
+OFFLINE DEMONSTRATIONS (58)
+The 528-case offline subset is derived from the four return-request moments in each of the 58 demon-
+strations below. At each moment, we retain the recorded visual history and substitute another query.
+We keep queries with a unique correct object, exclude the originally recorded query, and exclude
+targets already returned in that history. First/last queries require at least two objects with the spec-
+ified final count and a unique temporal answer. The resulting cases are 238, 166, 96, and 28 at the
+first through fourth request moments, respectively.
+Each case is a history–request-moment–query combination, not a new demonstration. The query columns list
+the four original recorded queries; the 528 substituted queries are listed in the accompanying data. The data
+also retain the original episode identifiers and correct object–drawer answers.
+Interactions
+Drawers 1–6
+Queries
+Interactions
+Drawers 1–6
+Queries
+11,7,9,4,11,6
+D P G E B T
+5,8,9,7
+13,12,11,9,2,19
+P E B T D G
+2,11,1,7
+9,24,6,4,12
+T B E G P D
+11,1,9,7
+20,2,20,23,14,12,23
+G T D P E B
+7,2,11,9
+21,17,19,12,20,23
+G E P B D T
+7,2,11,1
+17,6,8,9,4,6,14
+P B T E D G
+9,8,7,6
+13,23,8,15,19
+E D T P B G
+9,1,2,7
+11,9,24,2,17,15
+D B P E G T
+3,8,7,4
+2,2,4,11
+E P B G D T
+11,7,1,9
+14,9,11,20,9,19,17
+E G P B D T
+10,3,8,7
+9,8,20,22,13
+T B E D G P
+1,2,9,11
+17,6,7,17,16
+D E T B P G
+9,1,2,11
+13,17,14,4,13,4,1
+P E B G D T
+8,6,9,5
+11,11,2,2,9
+D B G E T P
+8,7,3,10
+4,24,20,20,23,24
+T D E P B G
+11,1,2,9
+3,11,4,16,23,15
+B T G E P D
+11,3,8,4
+14,20,14,2,6
+D B T E P G
+9,2,11,1
+17,10,13,23,20,24
+G P D T B E
+11,1,2,7
+6,5,7,13,8
+B G E D T P
+11,1,2,9
+19,2,20,4,11,20
+G B P E T D
+7,11,3,4
+9,13,7,13,9
+T D P G B E
+3,8,4,10
+23,5,17,2,23
+D G T P E B
+11,9,1,2
+8,19,19,17,5,11
+E D P T B G
+3,2,7,11
+2,11,9,11,7
+D P B T E G
+8,7,11,3
+14,12,9,18,5,13,13
+T D B P E G
+11,7,3,4
+19,23,7,9,19,13,6
+E T D B P G
+7,3,11,8
+6,6,4,17,13,13
+D G B T P E
+5,9,6,8
+23,7,9,9,2,17,17
+D T G P B E
+8,3,7,5
+13,7,4,23
+T G D E P B
+7,11,2,1
+12,17,12,13,14,18,16
+D B T G P E
+2,7,1,10
+19,19,13,22,17,23,24
+T E P D G B
+1,9,2,11
+23,6,24,23,8,18
+D G E T P B
+7,11,9,1
+23,2,23,24,13,24,19
+D T B P E G
+8,11,4,3
+12,12,7,8,21,8,17
+E G D B T P
+3,8,11,7
+19,14,14,17,18,15
+D P T E G B
+2,11,1,7
+23,23,24,23,8,20
+T P G E B D
+2,9,11,1
+23,18,9,23,13,17
+G P B T E D
+11,1,9,2
+24,14,8,7,24,10
+B G P E T D
+4,10,3,8
+13,19,20,23,10,13,17
+P B G T D E
+9,2,1,11
+12,4,11,8,20
+B D P T E G
+1,7,9,11
+4,14,24,12,17,18,11
+T P D E G B
+11,2,4,7
+9,11,14,14,14,13
+G T B D P E
+7,2,11,9
+2,7,24,8,4,19
+E T G D P B
+8,3,11,7
+19,9,8,23,8
+B T D P E G
+7,11,9,1
+4,2,13,13,8
+D P E G T B
+4,8,10,3
+9,7,18,6,6,14,11
+P E G B T D
+7,9,8,6
+23,19,10,23,19,19,24
+B E P G T D
+11,9,1,2
+19,15,24,9,14
+G B D E T P
+1,2,7,11
+2,14,17,23,7,14,19
+B T P D G E
+8,4,3,7
+17,13,17,9,11,5,2
+B D G P T E
+6,5,7,8
+18,17,2,13,23,2,14
+D G E B P T
+7,11,2,1
+2,11,2,8,14,8,13
+P T G B E D
+9,7,8,6
+18,14,19,23,4,6,19
+T B G D P E
+8,4,3,7
+19,2,4,2,9,18,9
+E D P B G T
+6,8,7,9
+16,8,2,23
+D G P T E B
+1,11,7,2
+24,24,2,5,12,8,14
+E D B G T P
+4,10,8,7
+4,8,9,11,13
+P D E T G B
+2,11,1,9
+6,6,11,20,14
+G B D T P E
+11,3,8,4
+22
+
+
+REAL-ROBOT CONFIGURATIONS (15; TWO QUERIES EACH)
+Real-robot evaluation uses the 15 drawer-object-query combinations listed below.
+Interactions
+Drawers 1–6
+Queries
+Interactions
+Drawers 1–6
+Queries
+13,23,8,15,19
+E D T P B G
+2,11
+2,14,17,23,7,14,19
+B T P D G E
+7,8
+2,2,4,11
+E P B G D T
+7,9
+12,17,12,13,14,18,16
+D B T G P E
+7,10
+9,8,20,22,13
+T B E D G P
+1,9
+12,12,7,8,21,8,17
+E G D B T P
+3,10
+13,17,14,4,13,4,1
+P E B G D T
+5,8
+9,11,14,14,14,13
+G T B D P E
+1,11
+8,19,19,17,5,11
+E D P T B G
+4,10
+19,9,8,23,8
+B T D P E G
+1,11
+6,6,4,17,13,13
+D G B T P E
+5,8
+9,7,18,6,6,14,11
+P E G B T D
+6,8
+19,14,14,17,18,15
+D P T E G B
+1,11
+24,24,2,5,12,8,14
+E D B G T P
+7,10
+23,18,9,23,13,17
+G P B T E D
+2,9
+23
+
+
+D
+IMPLEMENTATION DETAILS
+We initialize LongContextVLA from Qwen3.5-4B and fine-tune all layers. For both the cup and
+drawer tasks, the policy receives a history of top-down images sampled at 2 Hz from the start of the
+episode, together with the two current wrist images and the task instruction. Each top-down frame
+is resized to 288 × 512 and contributes 72 visual tokens, while each wrist image contributes 120
+tokens. We retain up to 120 top-down frames for the cup task and 272 for the drawer task, sufficient
+to cover the complete recorded demonstrations. The full model uses 128 and 224 reserved positions
+for parallel memory reasoning, respectively.
+Both policies use the ordered action tokenizer (OAT) (Liu et al., 2026a) to encode continuous action
+chunks into discrete tokens. They share a ten-dimensional action representation: three dimensions
+for end-effector delta position, six for delta rotation in the 6D rotation representation, and one for the
+absolute gripper position. The tokenizer specifications differ by task. The cup policy encodes 30-
+step chunks (1 second at 30 Hz) into 32 tokens, generated in groups of (1, 1, 2, 4, 8, 16) through six
+sequential prediction calls. The drawer policy encodes 45-step chunks (1.5 seconds) into 16 tokens,
+generated in groups of (1, 1, 2, 4, 8) through five sequential calls. Their codebooks contain 4,096
+and 1,920 entries, obtained through finite scalar quantization with levels (8, 8, 8, 8) and (8, 8, 6, 5),
+respectively. The tokenizers are fitted separately and kept frozen during policy training.
+All three model variants are trained for 4,000 optimizer updates on the cup task and 20,000 updates
+on the drawer task. Task-specific settings are summarized in Table 4.
+Table 4: Task-specific model and training settings for LongContextVLA. Reserved reasoning posi-
+tions are used by the full model.
+Setting
+Cup task
+Drawer task
+Hardware per policy
+2× H200 GPUs
+4× H100 GPUs
+Policy updates
+4,000
+20,000
+Batch size
+64
+64
+Learning rate
+5 × 10−6
+10−5
+Warmup updates
+500
+20
+Gradient clipping
+Norm 1.0
+Norm 1.0
+Maximum top-down history
+120 frames
+272 frames
+Parallel reasoning positions
+128
+224
+Action chunk
+30 steps at 30 Hz (1 s)
+45 steps at 30 Hz (1.5 s)
+OAT tokens per chunk
+32
+16
+Codebook size
+4,096
+1,920
+Quantization levels
+(8, 8, 8, 8)
+(8, 8, 6, 5)
+Action-token groups
+(1, 1, 2, 4, 8, 16)
+(1, 1, 2, 4, 8)
+Training updates across methods.
+Table 5 summarizes the number of optimizer updates for each
+method on the cup and drawer tasks. All models use a global batch size of 64. For MemER, the two
+values denote updates for the Qwen-based high-level policy and the π0.5 low-level policy, respec-
+tively. MemER’s subtask prediction performance converged within relatively few updates, likely
+benefiting from the Qwen backbone’s pretrained video-understanding capabilities. We observed
+similarly fast convergence in subtask prediction for LongContextVLA, which also uses a Qwen
+backbone. However, substantially more updates were needed for its low-level action generation
+capabilities to converge.
+Table 5: Training updates for all evaluated methods.
+Method
+Cup task
+Drawer task
+π0.7
+30,000
+7,000
+MemER (Qwen / π0.5)
+1,000 / 20,000
+4,000 / 10,000
+SimpleMemVLA
+11,000
+23,000
+LongContextVLA (subtask)
+4,000
+20,000
+LongContextVLA (reasoning + subtask)
+4,000
+20,000
+LongContextVLA (full, ours)
+4,000
+20,000
+24

@@ -1,0 +1,1691 @@
+RAVEL: Asynchronous Rolling Inference for Flow-Based
+Vision–Language–Action Models
+Yuhan Chen1, Ke Yu1, Pengfei Liu2, Shuxun Wang1, Yi Yang1, Linchao Zhu1
+1Zhejiang University
+2Nanyang Technological University
+New observation
+Synchronous 
+inference
+Full-denoising 
+action generation
+RAVEL
+Rolling action 
+denoising
+Timely reaction
+Delayed reaction
+New observation
+Execution
+VLM
+Encode obs
+Latency
+New actions
+Sequential inference
+Decoupled inference
+Action 
+expert
+VLM
+Execution
+Encode obs
+Reuse the latest VLM context until update
+Denoising
+Use prior VLM context
+New action
+178.52 ms
+92.97 ms
+Multi-step denoising
+Denoising
+Denoising
+1.92x faster response
+1
+2
+10
+···
+Denoising
+30 Hz
+30 Hz
+Action 
+expert
+Hit
+Miss
+Figure 1. Responsive control with RAVEL. Synchronous inference waits for VLM encoding and multi-step action denoising before
+executing new actions. RAVEL runs VLM context updates in parallel with rolling action denoising and execution, enabling faster responses
+to new observations.
+Abstract
+Flow-based vision–language–action (VLA) models are
+highly effective for generalist robot manipulation, yet their
+reliance on computationally expensive VLM encoding and
+multi-step iterative action generation imposes a significant
+latency bottleneck. The resulting inference latency makes
+it difficult for robots to respond quickly, especially in dy-
+namic environments. We address this limitation with RAVEL
+(Rolling Asynchronous VLA Enabling Low-Latency Con-
+trol), an asynchronous inference framework that addresses
+the computational bottlenecks of both the VLM backbone and
+the action expert. To reduce the delay from multi-step action
+denoising, RAVEL allows near-term actions to be executed
+after a single additional denoising step by carrying partially
+denoised future actions forward in a rolling buffer. To avoid
+blocking on slow VLM encoding, RAVEL decouples VLM
+encoding from rolling action generation, allowing the ac-
+tion expert to operate continuously using the latest available
+VLM context, while a lightweight Fast Observation Pathway
+(FOP) directly conditions the action expert on current ob-
+servations. Across simulated and real-world manipulation
+tasks, RAVEL consistently achieves substantially lower re-
+sponse latency while maintaining the task capability of the
+underlying VLA, enabling high-frequency and responsive
+closed-loop control.
+1. Introduction
+Vision–language–action (VLA) models build on pretrained
+vision–language models (VLMs) to learn generalist robot
+policies [17, 32, 42]. A common strategy in robot learn-
+ing is to predict a sequence of future actions, or an action
+chunk [10, 39]. Recent VLAs such as π0.5 and X-VLA gen-
+erate these action chunks using flow matching [2, 14, 41].
+We refer to this family of models as flow-based VLAs. Given
+an observation and the current robot state, the model first
+encodes the observation with the VLM and then uses an
+action expert to generate an action chunk through multiple
+denoising steps. Unfortunately, the sequential VLM encod-
+ing and multi-step action generation result in high inference
+latency [25]. Under conventional synchronous inference,
+1
+arXiv:2609.34170v2  [cs.RO]  19 Nov 2026
+
+
+the robot may pause between action chunks while waiting
+for inference to finish. Executing multiple actions from a
+fixed chunk also limits how frequently new observations can
+influence control.
+To address these limitations, asynchronous methods run
+inference while the robot executes the current action chunk,
+reducing pauses between action chunks [29, 40]. However,
+under naive asynchronous execution, a newly generated
+chunk may no longer match the robot state when execution
+begins, leading to discontinuities between chunks. Meth-
+ods such as RTC improve continuity across chunk transi-
+tions [4, 5, 22, 31], but each new action update still requires
+VLM encoding followed by iterative denoising. Recent ap-
+proaches reduce the iterative computation required before
+near-term actions become executable [11, 15], using strate-
+gies such as horizon-aware noise schedules or rolling de-
+noising [6, 13, 16, 24, 26]. Reducing denoising computation
+alone, however, does not eliminate the delay introduced by
+VLM encoding. Responsive control therefore requires both
+making near-term actions executable sooner and allowing
+action generation to proceed without waiting for each VLM
+update.
+To this end, we introduce RAVEL, an asynchronous infer-
+ence framework for flow-based VLAs (Figure 1). To reduce
+denoising latency, we progressively denoise future actions
+across control steps using a rolling action buffer. At each
+control step, the action expert denoises the buffer once, re-
+leases the first action, and appends a new noisy action while
+retaining the remaining actions for further denoising. The
+next action therefore requires only one final denoising update
+before execution. Meanwhile, we decouple VLM encoding
+from action generation to prevent expensive VLM forward
+passes from blocking this rolling process. VLM context is
+updated asynchronously, while the action expert continues
+denoising the buffer using the latest available VLM context.
+To generate actions for the current control step from delayed
+VLM context, we condition the action expert on the temporal
+offset between the source observation and the current control
+step. This is enabled by streaming-aligned training, which
+trains the expert to refine partially denoised action buffers
+using temporally shifted observation–action pairs and their
+corresponding offsets. We further introduce a lightweight
+Fast Observation Pathway (FOP) that directly supplies cur-
+rent visual and proprioceptive features to the action expert,
+allowing upcoming actions to respond to recent observations
+without waiting for VLM encoding to finish.
+Our evaluation spans both static and dynamic manipu-
+lation tasks in simulation and the real world. Results on
+LIBERO [20] and RoboTwin 2.0 [8] show that adapting the
+base VLAs to our framework maintains comparable task per-
+formance. Furthermore, evaluations on the Dynamic Object
+Manipulation benchmark [37] show improved task success
+relative to the evaluated baselines. Separate latency mea-
+surements show reduced observation-to-command response
+times. Finally, real-world experiments on table-tennis return,
+conveyor-belt grasping, and tennis-ball grasping demonstrate
+our method’s ability to respond rapidly and produce smooth
+motion.
+Our main contributions are as follows:
+• We propose RAVEL, an asynchronous inference frame-
+work for flow-based VLAs that reduces observation-to-
+action latency through rolling denoising. It enables con-
+tinuous action refinement during VLM encoding by lever-
+aging the latest available VLM context and fresh obser-
+vations through a lightweight Fast Observation Pathway
+(FOP).
+• We introduce streaming-aligned training to enable action
+generation from delayed VLM context. By training on
+temporally shifted observation–action pairs and condition-
+ing on the corresponding temporal offset, the action expert
+learns to generate actions aligned with the current control
+step.
+• We demonstrate that RAVEL preserves the manipulation
+capabilities of pretrained VLAs while substantially reduc-
+ing response latency, improving success rates in dynamic
+simulation, and enabling faster responses and smoother
+motion in real-world manipulation.
+2. Related Work
+Flow-based
+VLA
+and
+action
+chunking.
+Recent
+VLAs [18, 28] often combine a pretrained vision-language
+model (VLM) with a flow-matching action expert [19],
+as in π0.5 and X-VLA [14, 41], among other recent
+models [2, 3, 29, 34, 36]. Since running the full VLA policy
+is expensive, these methods typically predict a chunk of
+future actions [21, 39] at each inference step. However,
+action chunking still requires VLM encoding followed by
+multi-step action denoising before the first action becomes
+available. Our work addresses this latency bottleneck in
+flow-based VLAs.
+Real-time and asynchronous action generation.
+Asyn-
+chronous action-chunking methods overlap inference with
+execution while improving alignment between predicted ac-
+tions and their execution times [4, 5, 31, 33, 37]. To reduce
+action-generation latency, RDP and RNR-DP progressively
+refine pending actions, while Streaming Flow Policy gener-
+ates actions during sampling by integrating a flow directly
+in action space [7, 9, 13, 15, 16, 24]. Another line of work
+addresses the delay of costly VLM encoding by decoupling
+slow perception from fast control or incorporating current ob-
+servations. For example, HiRT adopts a hierarchical policy,
+while Reflex enables cache-aware asynchronous perception
+and action generation [12, 25, 27, 38]. Building on these
+directions, RAVEL adapts pretrained flow-based VLAs to
+rolling action refinement with asynchronously updated VLM
+2
+
+
+context, while incorporating the latest observations. By ex-
+plicitly accounting for the temporal gap between the source
+observation and the current control step, RAVEL maintains
+temporal alignment throughout continuous action refinement.
+3. Method
+3.1. Offset-Aware Rolling Flow Denoising
+RAVEL maintains a rolling buffer of future actions, where
+actions scheduled for later execution have higher noise levels
+(Figure 2). Let K denote the buffer length. At control
+timestep ta, the buffer stores K future actions:
+Ata = [aτ1
+ta+1; . . . ; aτk
+ta+k; . . . ; aτK
+ta+K],
+(1)
+where the k-th slot corresponds to the action executed at
+ta + k, and τk = 1 −k/K denotes its flow timestep.
+To update the actions in the buffer, the action expert
+uses a representation produced by the VLM backbone,
+such as layer-wise key–value caches [3, 14] or VLM fea-
+tures [2, 29, 41], which we refer to as the VLM context.
+Given an observation oto, proprioceptive state sto, and lan-
+guage instruction ℓ, we denote the VLM context as
+cto = E(oto, sto, ℓ),
+(2)
+At control timestep ta, the action expert uses a VLM context
+computed from an earlier observation at to. To account for
+this temporal mismatch, we introduce a normalized temporal
+offset δp = p/K, where p = ta −to, as an additional
+conditioning signal for the action expert. Given the buffer,
+VLM context, and temporal offset, one action-expert forward
+pass advances every slot by ∆τ = 1/K:
+aτk−1
+ta+k = aτk
+ta+k + ∆τ [vθ(Ata, τ, cto, δp)][k] ,
+(3)
+where vθ is the flow-based action expert, [·][k] selects the
+velocity for slot k, and τ0 = 1 denotes the clean endpoint.
+After the update, the first action reaches τ0 and is released
+for execution. The remaining K −1 actions are kept in the
+buffer, and a new action initialized from Gaussian noise,
+aτK
+ta+K+1 ∼N(0, I), is added as the last slot. The buffer
+therefore again contains K future actions with flow timesteps
+τ1, . . . , τK at the next control timestep. In this way, each
+control timestep requires only one action-expert forward
+pass, while each action is refined over K consecutive updates
+before execution.
+3.2. Asynchronous Context Updates and Fast Ob-
+servation Pathway
+Computing the VLM context is much slower than one action
+denoising step. We therefore decouple the VLM from the
+action expert, allowing context updates and action denoising
+to run asynchronously [12]. At control timestep ta, the action
+expert uses the latest available context cto together with its
+temporal offset δp. The same context is reused across several
+rolling buffer updates until a new one becomes available.
+Since the VLM context is computed from an earlier obser-
+vation, we introduce a Fast Observation Pathway (FOP) to
+provide the action expert with more recent visual and propri-
+oceptive information. FOP uses a lightweight image encoder
+together with a projection of the current proprioceptive state:
+zta = F(ota, sta).
+(4)
+The resulting tokens are injected into selected action-
+expert layers through gated cross-attention adapters. The
+VLM context encodes semantic information from the in-
+struction and observation at to, while FOP incorporates the
+current observation to refine the action prediction. This
+allows upcoming actions to respond to new observations
+without waiting for the next VLM context update.
+3.3. Streaming-Aligned Training
+Let ˆat denote the target action at timestep t. Given a train-
+ing trajectory, we sample an observation timestep to and a
+temporal offset p, with ta = to + p. The VLM context cto is
+computed from the observation at to, with the K-step action
+horizon ˆAta = [ˆata+1; . . . ; ˆata+K] as the training target. By
+varying p and providing the normalized offset δp = p/K to
+the action expert, we train it to generate actions for different
+control timesteps from a reused VLM context.
+We construct the training buffer Ata using the same flow-
+timestep profile τk = 1 −k/K as in Section 3.1. For each
+slot k, we sample ϵta+k ∼N(0, I) and construct
+aτk
+ta+k = (1 −τk)ϵta+k + τkˆata+k.
+(5)
+This yields the same position-dependent noise profile as
+the rolling buffer used during inference, with later actions
+receiving higher noise levels.
+The flow-matching target for each slot k is ˆata+k −ϵta+k.
+We train the action expert to predict these slot-wise veloc-
+ities conditioned on the training buffer, VLM context, and
+temporal offset:
+Ltrain = Eto, p, k
+h[vθ(Ata, τ, cto, δp)][k]
+−(ˆata+k −ϵta+k)
+
+2
+2
+i
+.
+(6)
+When FOP is enabled, the FOP features zta defined in Eq. (4)
+are additionally provided to the action expert.
+4. Experiments
+Our evaluation spans both static and dynamic manipulation
+tasks in simulation and the real world, covering manipu-
+lation capability, responsiveness, and inference efficiency.
+We first use synchronous evaluations on LIBERO [20] and
+3
+
+
+denoising progress
+0%
+100%
+at
+at+1
+at+2
+at+3
+Step t
+…
+Step t+1
+Action
+Expert
+…
+Step t+2
+Action Expert
+noise
+clean
+FOP
+context ct
+temporal offset
+ta − to = 2
+Step t+3
+…
+continue
+denoising
+continue
+denoising
+VLM context
+ct−2 reused
+ct reused
+VLM Backbone
+new context ct
+VLM Backbone
+new context ct+2
+Ot
+Ot+1
+Ot+2
+Ot+3
+Action
+Expert
+Action
+Expert
+Figure 2. Overview of RAVEL. The VLM begins encoding observation ot at time t and produces VLM context ct between t + 1 and
+t + 2, while the action expert continues using the previously available context. At t + 2, the expert uses ct with a temporal offset of two
+control steps. Meanwhile, FOP directly conditions the action expert on the current observation ot+2. Conditioned on these inputs, the expert
+advances the rolling buffer by one denoising step and releases the first action. The remaining actions are retained, and a new noisy action is
+appended.
+RoboTwin 2.0 [8] to test whether RAVEL preserves the ma-
+nipulation capability of the underlying VLAs. We then eval-
+uate RAVEL on the Dynamic Object Manipulation (DOM)
+benchmark [37], where the environment continues to evolve
+during inference, to assess responsiveness under continuous
+motion. Finally, we deploy RAVEL on real-world table-
+tennis return, conveyor-belt grasping, and tennis-ball grasp-
+ing to evaluate its effectiveness under real-world timing and
+execution constraints. We further analyze latency and ablate
+the key components of RAVEL.
+4.1. Synchronous Simulation
+Experimental Setup.
+We evaluate whether adapting pre-
+trained flow-based VLAs to RAVEL preserves their manipu-
+lation capability. We test π0.5 and X-VLA on LIBERO [20]
+and RoboTwin 2.0 [8], covering single-arm tabletop and
+bimanual manipulation tasks. Both benchmarks use syn-
+chronous simulation: the environment pauses during policy
+inference and resumes only after the predicted actions are
+returned. Inference latency therefore does not affect the roll-
+out, allowing us to isolate manipulation capability from the
+responsiveness benefits of asynchronous execution.
+For each evaluation setting, we compare the baseline
+with a RAVEL variant initialized from the same publicly
+released benchmark-specific checkpoint. We use RAVEL
+without FOP to assess whether it preserves the baseline per-
+formance under the same generation budget. RAVEL is
+trained with streaming-aligned training (Section 3.3) while
+keeping the vision–language backbone frozen. On both
+LIBERO and RoboTwin 2.0, we adapt each checkpoint us-
+ing the same demonstrations as in its original benchmark
+fine-tuning. Both methods retain the native action represen-
+tation and horizon and use the same generation budget of
+one VLM prefill and ten action-expert forward passes. The
+baseline performs ten full-horizon denoising steps, whereas
+RAVEL performs ten rolling updates. All methods use the
+4
+
+
+π0.5
+X-VLA
+0
+20
+40
+60
+80
+100
+Success rate (%)
+96.5
+95.9
+97.8
+95.8
+(a) LIBERO
+π0.5
+X-VLA
+44.3
+65.1
+46.8
+66.8
+(b) RoboTwin 2.0
+Baseline
+RAVEL
+Figure 3. Synchronous evaluation of the baseline and RAVEL un-
+der matched generation budgets. Results aggregate 2,000 LIBERO
+trials and 5,000 RoboTwin 2.0 trials.
+Table 1. Median first-action latency for X-VLA and π0.5 using
+PyTorch inference on one RTX 4090, measured from observation
+receipt to the first predicted action becoming available for execu-
+tion.
+Model
+Full
+denoising
+(ms)↓
+Rolling
+inference
+(ms)↓
+Speedup
+X-VLA
+142.58
+54.97
+2.59×
+π0.5
+272.86
+93.45
+2.92×
+same task configurations, environment seeds, and language
+instructions.
+We additionally measure first-action latency from receiv-
+ing an observation to making the first predicted action avail-
+able for execution. Measurements are conducted on one
+RTX 4090, and we report the median latency. Further train-
+ing, evaluation, and buffer-handling details are provided in
+Appendix A.1.
+Results.
+As shown in Figure 3, RAVEL with rolling
+inference achieves comparable or slightly higher success
+rates than the original policies with full-chunk denoising
+on LIBERO and RoboTwin 2.0 under the same generation
+budget. These results show that both pretrained VLAs re-
+tain their manipulation capabilities when adapted to rolling
+inference through streaming-aligned training.
+RAVEL also substantially reduces first-action latency. As
+shown in Table 1, it achieves a 2.59–2.92× speedup on one
+RTX 4090. This speedup is expected, as rolling inference
+requires only a single additional action-expert forward pass
+to release each new action.
+4.2. Asynchronous Simulation
+Experimental Setup.
+We evaluate on the Dynamic Ob-
+ject Manipulation (DOM) benchmark introduced with Dy-
+namicVLA [37], which uses moving-object grasp-and-place
+tasks to assess a model’s ability to interact with moving
+objects, perceive dynamic scenes, and generalize across vari-
+ations in appearance and motion. Unlike the synchronous
+benchmarks above, the simulator continues to advance dur-
+ing policy inference. Objects may move or change direction
+before the predicted actions are executed. This setting ex-
+poses the effect of inference latency on task execution. We
+use DOM to evaluate the performance of RAVEL in dy-
+namic environments.
+All methods are initialized from the released Dynam-
+icVLA checkpoint. We evaluate RAVEL with and with-
+out the Fast Observation Pathway (FOP), and compare
+against synchronous DynamicVLA, Continuous Inference
+with Latent-aware Action Streaming (CI & LAAS) [37],
+VLASH [31], and FASTER [24]. Each method is evaluated
+across 9 dimensions, with 10 scenes per dimension and 20
+trials per scene, yielding 1,800 episodes in total. We report
+the overall success rate and the mean task completion time
+over episodes successful for all six methods, where com-
+pletion time reflects environment execution time rather than
+model inference latency. All experiments are run locally on
+two NVIDIA RTX 4090 GPUs, with simulation and policy
+inference running on separate GPUs. Additional implemen-
+tation details and measured inference latencies are provided
+in Appendix A.2.
+Results.
+Table 2 summarizes the results on DOM. RAVEL
+achieves an overall success rate of 44.06%, outperforming
+CI & LAAS by 8.56 percentage points and improving per-
+formance across all nine evaluation dimensions. Adding
+FOP further increases the overall success rate to 46.94%. In
+particular, RAVEL with FOP reaches 62.5% in Closed-loop
+Reactivity and 43.0% in Motion Perception, highlighting the
+benefit of incorporating recent observations for tasks that
+require timely responses to changing object states. RAVEL
+also completes tasks in fewer execution steps, achieving the
+shortest mean completion time of 6.04 s, a 23.0% reduction
+relative to DynamicVLA. Together with the higher overall
+success rate, this result suggests that RAVEL’s latency re-
+duction translates into improved task execution efficiency
+in dynamic manipulation. Overall, these results show that
+reducing action-generation latency substantially improves
+performance in dynamic manipulation, while incorporat-
+ing recent visual feedback through FOP further improves
+adaptation to changing object states. We also observe that
+several existing methods do not improve over the Dynam-
+icVLA baseline under our local evaluation setting. Further
+implementation details and discussion are provided in Ap-
+pendix A.2.
+4.3. Real-World Evaluation
+Experimental Setup.
+We evaluate RAVEL on three real-
+world tasks using an xArm7 robot: table-tennis return,
+conveyor-belt grasping, and tennis-ball grasping. All real-
+world policy inference runs on an NVIDIA RTX 5090 GPU.
+We evaluate each method over 20 trials per task.
+5
+
+
+Table 2. Success rates (%) and mean completion time over common-success episodes on DOM. All results are obtained from local evaluations
+using two NVIDIA RTX 4090 GPUs, with simulation and policy inference on separate GPUs. Bold and underlined values indicate the best
+and second-best results, respectively.
+Interaction
+Perception
+Generalization
+Average
+Method
+CR
+DA
+LS
+VU
+SR
+MP
+VG
+MG
+DR
+SR ↑
+Time ↓
+DynamicVLA
+25.5
+22.0
+13.5
+38.5
+20.0
+23.0
+22.0
+53.5
+16.5
+26.06
+7.85
++ CI & LAAS
+46.0
+23.5
+28.5
+38.5
+39.0
+23.0
+39.5
+58.5
+23.0
+35.50
+6.58
++ VLASH
+18.5
+16.0
+9.5
+13.5
+13.5
+17.0
+23.5
+40.0
+17.5
+18.78
+7.13
++ FASTER
+37.0
+19.0
+14.5
+20.5
+22.5
+24.0
+19.0
+45.0
+12.5
+23.78
+7.11
++ RAVEL
+49.0
+29.0
+38.0
+48.0
+46.0
+38.5
+50.0
+70.5
+27.5
+44.06
+6.04
++ RAVEL w/ FOP
+62.5
+32.5
+40.5
+49.0
+49.0
+43.0
+49.0
+76.5
+20.5
+46.94
+6.19
+CR: Closed-loop Reactivity; DA: Dynamic Adaptation; LS: Long-horizon Sequencing; VU: Visual Understanding; SR
+(Perception): Spatial Reasoning; MP: Motion Perception; VG: Visual Generalization; MG: Motion Generalization; DR:
+Disturbance Robustness; SR (Average): Success Rate.
+Time: Mean environment steps divided by 25 Hz, in seconds, over the same 36 scene–trial pairs successful for all six methods.
+For table-tennis return, the robot must position the paddle
+to intercept the incoming ball and time its swing to return
+the ball. For conveyor-belt grasping, the robot must align
+the gripper with the moving cube and close it before the
+cube passes the grasp point. We compare RAVEL with syn-
+chronous inference (Sync), naive asynchronous inference
+(Naive Async), RTC [4], and VLASH [31]. All policies use
+the same teleoperated training data for each task, comprising
+299 trajectories for table-tennis return and 272 for conveyor-
+belt grasping. We select appropriate inference parameters
+for each method. We evaluate task success rates and obser-
+vation age, which measures the elapsed time between the
+policy’s receipt of the source image used to generate an ac-
+tion and the dispatch of that action to the robot. We report
+the median (P50) and 95th percentile (P95) observation age.
+Representative rollouts for both dynamic tasks are shown in
+Figure 4.
+For tennis-ball grasping, a trial succeeds when the robot
+grasps the ball and successfully places it in the basket. We
+compare RAVEL with Sync, Naive Async, and RTC. In
+addition to grasping success rate, we evaluate motion quality
+to examine whether the different inference schemes affect
+the smoothness and stability of robot execution. Specif-
+ically, we report the high-frequency residual power EHF,
+inspired by PSD-based trajectory analysis [30], to quan-
+tify high-frequency oscillations in the TCP trajectory, and
+TCP jerk RMS to measure abrupt changes in motion. Lower
+EHF indicates less high-frequency trajectory variation, while
+lower jerk RMS indicates smoother changes in acceleration.
+Together, these metrics allow us to evaluate not only whether
+the robot completes the grasp, but also how smoothly and
+stably the motion is executed. Detailed metric definitions
+Table 3. Real-world table-tennis return and conveyor-belt grasp-
+ing. Observation age is reported as the median (P50) and 95th
+percentile (P95). Bold indicates the best result in each column.
+Method
+Table Tennis
+Success (%)↑
+Conveyor
+Success (%)↑
+Obs. Age (ms)↓
+P50 / P95
+Sync
+0
+0
+308.75 / 456.24
+Naive Async
+5
+20
+235.59 / 307.34
+RTC
+0
+0
+465.30 / 640.84
+VLASH
+25
+90
+244.12 / 331.24
+RAVEL
+75
+95
+118.06 / 166.95
+Table 4. Real-world tennis-ball grasping. Success rates are
+computed over 20 trials per method. EHF and TCP jerk RMS char-
+acterize trajectory oscillations and motion smoothness, respectively.
+Bold indicates the best result for each metric.
+Method
+Success
+(%)↑
+EHF ↓
+(mm2)
+TCP jerk↓
+(mm/s3)
+Sync
+40
+14.45
+1983
+Naive Async
+45
+19.43
+3208
+RTC
+40
+101.70
+8398
+RAVEL
+45
+7.01
+1800
+and measurement protocols are provided in Appendix B.3.
+Results.
+As shown in Table 3, RAVEL achieves the high-
+est success rates on both real-world tasks, reaching 75%
+on table-tennis return and 95% on conveyor-belt grasping.
+Its success-rate improvement is particularly pronounced in
+table-tennis return, where it outperforms the strongest base-
+6
+
+
+RAVEL
+Naive
+Async
+Table-Tennis Return
+Conveyor-Belt Grasping
+Figure 4. Real-world rollouts on two dynamic tasks. Left: Table-tennis return. RAVEL swings in time to return the incoming ball. Naive
+Async only begins preparing to swing after the incoming ball has already hit the paddle handle. Right: Conveyor-belt grasping. RAVEL
+grasps and lifts the moving cube, while Naive Async misses the grasp as the cube passes the gripper.
+line by 50 percentage points. RAVEL also achieves the
+lowest observation age among all evaluated methods, ap-
+proximately 50% and 46% lower than Naive Async at P50
+and P95, respectively. This reduction in observation age is
+particularly beneficial for table-tennis return, where strict
+timing requirements make task success highly sensitive to
+inference latency. Sync relies on increasingly stale obser-
+vations as it executes each action chunk, while RTC incurs
+additional update latency through vector–Jacobian products
+in its inference-time guidance. In contrast, RAVEL runs
+VLM context encoding and rolling action updates in sepa-
+rate workers, allowing action inference to continue without
+waiting for each VLM update and maintaining consistently
+fresher observations.
+On tennis-ball grasping (Table 4), RAVEL achieves com-
+parable task success while exhibiting the lowest trajectory
+variation across both EHF and TCP jerk RMS. Together,
+these metrics indicate fewer high-frequency oscillations and
+fewer abrupt motion changes during execution. The chunk-
+based baselines update actions less frequently, so latency can
+produce larger discontinuities when switching to a newly
+generated chunk. RAVEL instead streams actions through
+rolling inference and continuously refines future actions
+across control cycles, resulting in smoother transitions and
+more stable execution. We also find that successful grasps
+occur at similar ball locations across methods. This is likely
+because the methods share similar manipulation capabili-
+ties, while RAVEL mainly improves how the actions are
+executed.
+4.4. Analysis and Ablation Studies
+Ablation of Training-Time Alignment Components.
+We
+ablate the training components of RAVEL using π0.5 on
+LIBERO and RoboTwin 2.0, with the rolling inference pro-
+cedure fixed across all four variants. Figure 5 shows that di-
+rectly applying rolling inference to the pretrained checkpoint
+performs poorly, and matching the training noise profile
+to the rolling buffer is insufficient to recover performance.
+LIBERO
+RoboTwin 2.0
+0
+25
+50
+75
+100
+Success rate (%)
+59.40
+0.20
+51.35
+2.20
+78.00
+31.54
+97.85
+46.82
+Base checkpoint
++ Noise alignment
++ Shifted-horizon pairing
++ Offset conditioning (RAVEL)
+Figure 5. Training-time alignment for π0.5 under rolling inference.
+All variants use 2,000 episodes on LIBERO and 5,000 episodes on
+RoboTwin 2.0.
+Training on action horizons shifted relative to the observation
+improves success rates to 78.00% on LIBERO and 31.54%
+on RoboTwin 2.0. However, without temporal-offset condi-
+tioning, the model is not told which future horizon to predict
+from a given observation. Providing this offset further im-
+proves success rates to 97.85% and 46.82%, respectively.
+These results suggest that adapting a pretrained policy to
+rolling inference requires both training on shifted action
+horizons and conditioning on their temporal offsets.
+Temporal Alignment under Inference Latency.
+Infer-
+ence latency introduces a delay between observation capture
+and action execution. Temporal-offset conditioning informs
+the action expert of this delay, allowing it to predict ac-
+tions for the intended execution time. We examine this
+temporal alignment using controlled observation delays on
+LIBERO and an offset ablation under asynchronous execu-
+tion on DOM.
+We first simulate inference latency in a synchronous
+environment using delayed observations.
+On LIBERO
+with X-VLA, we vary the observation delay from 0 to
+7
+
+
+0
+3
+6
+9
+12
+15
+Observation delay (control steps)
+90
+92
+94
+96
+98
+100
+Success rate (%)
+RAVEL
+Baseline
+Figure 6. Robustness to delayed observations on LIBERO with
+X-VLA under synchronous rollouts. Each point uses 400 trials.
+2
+4
+6
+8
+2
+4
+6
+8
+Observation delay (control steps)
+46.89
+44.67
+43.11
+38.22
+45.11
+39.11
+38.67
+–
+40.89
+33.11
+–
+–
+31.11
+–
+–
+–
+30
+32
+34
+36
+38
+40
+42
+44
+46
+48
+Success rate (%)
+VLM update interval (control steps)
+Figure 7. DOM success rates with controlled observation delays
+and VLM update intervals, both measured in control steps. Each
+setting uses the same 450 episodes.
+15 control steps. Across these delays, RAVEL maintains
+95.00–97.25% success, whereas the baseline decreases from
+98.25% to 92.50% (Figure 6). This indicates that temporal-
+offset conditioning improves robustness to the temporal mis-
+alignment caused by inference latency.
+We further evaluate the offset under asynchronous exe-
+cution on DOM, where continuously changing object states
+make the policy more sensitive to temporal misalignment.
+Because VLM encoding takes multiple control steps, a newly
+available context is already stale. RAVEL uses the actual
+offset p = ta −to, while the comparison variant resets the
+offset to zero whenever a new context becomes available,
+thereby ignoring the VLM computation delay. With the
+checkpoint and non-blocking runtime fixed, success drops
+from 44.89% to 16.67% over 450 paired episodes. This
+result highlights the importance of including VLM compu-
+tation time in the temporal offset to align action predictions
+with their intended execution times.
+Effect of Observation Delay and VLM Update Interval.
+We investigate how the freshness and update frequency of
+VLM context affect dynamic task performance. We use
+a fixed DynamicVLA checkpoint on DOM and pause the
+simulator during inference, allowing us to vary these two
+factors independently of actual inference time. Observation
+delay specifies how many frames earlier the image used for
+VLM inference was captured. The VLM update interval
+is the number of control steps between consecutive VLM
+forward passes that refresh the context. Between updates,
+the action expert continues to use the existing context with
+the corresponding observation-to-target offset. We vary both
+factors over 2, 4, 6, and 8 control steps and evaluate each
+setting on the same 450 episodes.
+With the update interval fixed at two steps, increasing ob-
+servation delay from two to eight steps reduces success from
+46.89% to 31.11% (Figure 7). With observation delay fixed
+at two steps, increasing the update interval from two to eight
+steps reduces success to 38.22%. These results demonstrate
+that both observation delay and the VLM update interval
+affect dynamic task performance: fresher observations and
+more frequent context updates lead to higher success rates.
+5. Limitations and Future Work
+RAVEL provides a rolling asynchronous inference frame-
+work for improving the responsiveness of flow-based VLA
+models.
+It currently requires streaming-aligned train-
+ing, while temporal-offset conditioning and FOP involve
+architecture-specific modifications to the action expert be-
+cause existing VLA models do not share a unified action-
+expert design.
+The framework is presently formulated
+for flow-based VLAs, and its action-generation latency is
+bounded below by the time required for a single action-
+expert forward pass. FOP improves observation freshness
+by providing the action expert with current observations, but
+the subsequent delay between action prediction and physical
+execution remains in real-world systems, potentially reduc-
+ing its benefits. Future work could explore more general
+and efficient streaming inference across VLA architectures,
+improving compatibility with diverse action-expert designs
+or lowering the computational cost of action generation. Fu-
+ture work could also investigate tighter integration between
+streaming action generation, robot motion planning, and ex-
+ecution feedback, accounting for physical delays and the
+robot’s evolving state for more responsive closed-loop con-
+trol.
+We used ChatGPT and OpenAI Codex to assist with imple-
+mentation, literature searches, manuscript preparation, figure
+preparation, and analysis of experimental results.
+8
+
+
+References
+[1] Hongzhe Bi, Hengkai Tan, Shenghao Xie, Zeyuan Wang,
+Shuhe Huang, Haitian Liu, Ruowen Zhao, Yao Feng, Chen-
+dong Xiang, Yinze Rong, Hongyan Zhao, Hanyu Liu,
+Zhizhong Su, Lei Ma, Hang Su, and Jun Zhu. Motus: A
+unified latent action world model, 2025. 11
+[2] Johan Bjorck, Fernando Casta˜neda, Nikita Cherniadev,
+Xingye Da, Runyu Ding, Linxi Fan, Yu Fang, Dieter Fox,
+Fengyuan Hu, Spencer Huang, et al. Gr00t n1: An open foun-
+dation model for generalist humanoid robots. arXiv preprint
+arXiv:2503.14734, 2025. 1, 2, 3
+[3] Kevin Black, Noah Brown, Danny Driess, Adnan Esmail,
+Michael Equi, Chelsea Finn, Niccolo Fusai, Lachy Groom,
+Karol Hausman, Brian Ichter, et al. π0: A vision-language-
+action flow model for general robot control. arXiv preprint
+arXiv:2410.24164, 2024. 2, 3
+[4] Kevin Black, Manuel Galliker, and Sergey Levine. Real-time
+execution of action chunking flow policies. In Advances in
+Neural Information Processing Systems, pages 33383–33407.
+Curran Associates, Inc., 2025. 2, 6
+[5] Kevin Black, Allen Z Ren, Michael Equi, and Sergey
+Levine. Training-time action conditioning for efficient real-
+time chunking. arXiv preprint arXiv:2512.05964, 2025. 2
+[6] Boyuan Chen, Diego Mart´ı Mons´o, Yilun Du, Max Sim-
+chowitz, Russ Tedrake, and Vincent Sitzmann. Diffusion
+forcing: Next-token prediction meets full-sequence diffu-
+sion. Advances in Neural Information Processing Systems,
+37:24081–24125, 2024. 2
+[7] Haojun Chen, Minghao Liu, Chengdong Ma, Xiaojian Ma,
+Zailin Ma, Huimin Wu, Yuanpei Chen, Yifan Zhong, Mingzhi
+Wang, Qing Li, et al. Falcon: Fast visuomotor policies via
+partial denoising. arXiv preprint arXiv:2503.00339, 2025. 2
+[8] Tianxing Chen, Zanxin Chen, Baijun Chen, Zijian Cai, Yibin
+Liu, Zixuan Li, Qiwei Liang, Xianliang Lin, Yiheng Ge,
+Zhenyu Gu, et al.
+Robotwin 2.0: A scalable data gen-
+erator and benchmark with strong domain randomization
+for robust bimanual robotic manipulation. arXiv preprint
+arXiv:2506.18088, 2025. 2, 4
+[9] Zhuoqun Chen, Xiu Yuan, Tongzhou Mu, and Hao Su. Re-
+sponsive noise-relaying diffusion policy: Responsive and effi-
+cient visuomotor control. arXiv preprint arXiv:2502.12724,
+2025. 2
+[10] Cheng Chi, Zhenjia Xu, Siyuan Feng, Eric Cousineau, Yilun
+Du, Benjamin Burchfiel, Russ Tedrake, and Shuran Song.
+Diffusion policy: Visuomotor policy learning via action dif-
+fusion. The International Journal of Robotics Research, 44
+(10-11):1684–1704, 2025. 1
+[11] Fan Du, Feng Yan, Jianxiong Wu, Xinrun Xu, Weiye Zhang,
+Weinong Wang, Yu Guo, Bin Qian, Zhihai He, Fei Wang, et al.
+Cf-vla: Efficient coarse-to-fine action generation for vision-
+language-action policies. arXiv preprint arXiv:2604.24622,
+2026. 2
+[12] Yuanchun Guo and Bingyan Liu.
+Reflex:
+Real-time
+vla control through streaming inference.
+arXiv preprint
+arXiv:2607.14695, 2026. 2, 3
+[13] Sigmund H Høeg, Yilun Du, and Olav Egeland. Streaming
+diffusion policy: Fast policy synthesis with variable noise
+diffusion models. arXiv preprint arXiv:2406.04806, 2024. 2
+[14] Physical Intelligence, Kevin Black, Noah Brown, James
+Darpinian, Karan Dhabalia, Danny Driess, Adnan Esmail,
+Michael Equi, Chelsea Finn, Niccolo Fusai, et al. π0.5: a
+vision-language-action model with open-world generalization.
+arXiv preprint arXiv:2504.16054, 2025. 1, 2, 3, 11
+[15] Sunshine Jiang, Xiaolin Fang, Nicholas Roy, Tom´as Lozano-
+P´erez, Leslie Pack Kaelbling, and Siddharth Ancha. Stream-
+ing flow policy: Simplifying diffusion/flow-matching poli-
+cies by treating action trajectories as flow trajectories. arXiv
+preprint arXiv:2505.21851, 2025. 2
+[16] Chanhyuk Jung, Dasom Ahn, Sangwon Kim, In-su Jang,
+Kwang-Ju Kim, Sungkeun Yoo, and Byoung Chul Ko. Rolling
+diffusion policy for robotic action prediction: Enhancing
+efficiency and temporal awareness. In ICRA 2025 Workshop
+on Foundation Models and Neuro-Symbolic AI for Robotics,
+2025. 2
+[17] Moo Jin Kim, Karl Pertsch, Siddharth Karamcheti, Ted
+Xiao, Ashwin Balakrishna, Suraj Nair, Rafael Rafailov, Ethan
+Foster, Grace Lam, Pannag Sanketi, et al.
+Openvla: An
+open-source vision-language-action model. arXiv preprint
+arXiv:2406.09246, 2024. 1
+[18] Qixiu Li, Yaobo Liang, Zeyu Wang, Lin Luo, Xi Chen,
+Mozheng Liao, Fangyun Wei, Yu Deng, Sicheng Xu, Yizhong
+Zhang, et al. Cogact: A foundational vision-language-action
+model for synergizing cognition and action in robotic manip-
+ulation. arXiv preprint arXiv:2411.19650, 2024. 2
+[19] Yaron Lipman, Ricky TQ Chen, Heli Ben-Hamu, Maximilian
+Nickel, and Matt Le. Flow matching for generative modeling.
+arXiv preprint arXiv:2210.02747, 2022. 2
+[20] Bo Liu, Yifeng Zhu, Chongkai Gao, Yihao Feng, Qiang Liu,
+Yuke Zhu, and Peter Stone. Libero: Benchmarking knowl-
+edge transfer for lifelong robot learning. Advances in Neural
+Information Processing Systems, 36:44776–44791, 2023. 2,
+3, 4
+[21] Songming Liu, Lingxuan Wu, Bangguo Li, Hengkai Tan,
+Huayu Chen, Zhengyi Wang, Ke Xu, Hang Su, and Jun Zhu.
+Rdt-1b: a diffusion foundation model for bimanual manipu-
+lation. In International Conference on Learning Representa-
+tions, pages 29982–30009, 2025. 2
+[22] Yufeng Liu, Hang Yu, Juntu Zhao, Bocheng Li, Di Zhang,
+Mingzhu Li, Wenxuan Wu, Yingdong Hu, Junyuan Xie, Jun-
+liang Guo, et al. Learning native continuation for action
+chunking flow policies. arXiv preprint arXiv:2602.12978,
+2026. 2
+[23] Zhuang Liu, Hanzi Mao, Chao-Yuan Wu, Christoph Feicht-
+enhofer, Trevor Darrell, and Saining Xie. A convnet for the
+2020s. In 2022 IEEE/CVF conference on computer vision
+and pattern recognition (CVPR), pages 11966–11976. IEEE,
+2022. 11
+[24] Yuxiang Lu, Zhe Liu, Xianzhe Fan, Zhenya Yang, Jinghua
+Hou, Junyi Li, Kaixin Ding, and Hengshuang Zhao.
+Faster: Rethinking real-time flow vlas.
+arXiv preprint
+arXiv:2603.19199, 2026. 2, 5
+[25] Yunchao Ma, Yizhuang Zhou, Yunhuan Yang, Tiancai Wang,
+and Haoqiang Fan. Running vlas at real-time speed. arXiv
+preprint arXiv:2510.26742, 2025. 1, 2
+9
+
+
+[26] David Ruhe, Jonathan Heek, Tim Salimans, and Emiel
+Hoogeboom.
+Rolling diffusion models.
+arXiv preprint
+arXiv:2402.09470, 2024. 2
+[27] Kohei Sendai, Maxime Alvarez, Tatsuya Matsushima, Yutaka
+Matsuo, and Yusuke Iwasawa. Leave no observation behind:
+Real-time correction for vla action chunks. arXiv preprint
+arXiv:2509.23224, 2025. 2
+[28] Rui Shao, Wei Li, Lingsen Zhang, Renshan Zhang, Zhiyang
+Liu, Ran Chen, and Liqiang Nie. Large vlm-based vision-
+language-action models for robotic manipulation: A survey.
+arXiv preprint arXiv:2508.13073, 2025. 2
+[29] Mustafa Shukor, Dana Aubakirova, Francesco Capuano,
+Pepijn Kooijmans, Steven Palma, Adil Zouitine, Michel Ar-
+actingi, Caroline Pascal, Martino Russi, Andres Marafioti, Si-
+mon Alibert, Matthieu Cord, Thomas Wolf, and Remi Cadene.
+Smolvla: A vision-language-action model for affordable and
+efficient robotics, 2025. 2, 3
+[30] Noushad Sojib, Sajay Arthanat, and Momotaz Begum. An
+efficient metric for data quality measurement in imitation
+learning. arXiv preprint arXiv:2605.01544, 2026. 6, 14
+[31] Jiaming Tang, Yufei Sun, Yilong Zhao, Shang Yang, Yujun
+Lin, Zhuoyang Zhang, James Hou, Yao Lu, Zhijian Liu, and
+Song Han. Vlash: Real-time vlas via future-state-aware asyn-
+chronous inference. arXiv preprint arXiv:2512.01031, 2025.
+2, 5, 6
+[32] Gemini Robotics Team, Saminda Abeyruwan, Joshua Ainslie,
+Jean-Baptiste Alayrac, Montserrat Gonzalez Arenas, Travis
+Armstrong, Ashwin Balakrishna, Robert Baruch, Maria
+Bauza, Michiel Blokzijl, et al. Gemini robotics: Bringing ai
+into the physical world. arXiv preprint arXiv:2503.20020,
+2025. 1
+[33] Haoxuan Wang, Gengyu Zhang, Yan Yan, Yuzhang Shang,
+Ramana Kompella, and Gaowen Liu. Real-time robot exe-
+cution with masked action chunking. In International Con-
+ference on Learning Representations, pages 120161–120179,
+2026. 2
+[34] Qiuyue Wang, Mingsheng Li, Jian Guan, Jinhui Ye, Sicheng
+Xie, Yitao Liu, Junhao Chen, Zhixuan Liang, Jie Zhang, Xin-
+tong Hu, et al. Qwen-vla: Unifying vision-language-action
+modeling across tasks, environments, and robot embodiments.
+arXiv preprint arXiv:2605.30280, 2026. 2
+[35] Philipp Wu, Yide Shentu, Zhongke Yi, Xingyu Lin, and Pieter
+Abbeel. Gello: A general, low-cost, and intuitive teleopera-
+tion framework for robot manipulators, 2024. 13
+[36] Wei Wu, Fan Lu, Yunnan Wang, Shuai Yang, Shi Liu,
+Fangjing Wang, Qian Zhu, He Sun, Yong Wang, Shuailei
+Ma, et al. A pragmatic vla foundation model. arXiv preprint
+arXiv:2601.18692, 2026. 2
+[37] Haozhe Xie, Beichen Wen, Jiarui Zheng, Zhaoxi Chen,
+Fangzhou Hong, Haiwen Diao, and Ziwei Liu. Dynamicvla:
+A vision-language-action model for dynamic object manip-
+ulation. arXiv preprint arXiv:2601.22153, 2026. 2, 4, 5,
+11
+[38] Jianke Zhang, Yanjiang Guo, Xiaoyu Chen, Yen-Jen Wang,
+Yucheng Hu, Chengming Shi, and Jianyu Chen. Hirt: En-
+hancing robotic control with hierarchical robot transformers.
+arXiv preprint arXiv:2410.05273, 2024. 2
+[39] Tony Z Zhao, Vikash Kumar, Sergey Levine, and Chelsea
+Finn. Learning fine-grained bimanual manipulation with low-
+cost hardware. arXiv preprint arXiv:2304.13705, 2023. 1,
+2
+[40] Yongsheng Zhao, Lei Zhao, Baoping Cheng, Gongxin Yao,
+Xuanzhang Wen, and Han Gao. Vla-rail: A real-time asyn-
+chronous inference linker for vla models and robots. arXiv
+preprint arXiv:2512.24673, 2025. 2
+[41] Jinliang Zheng, Jianxiong Li, Zhihao Wang, Dongxiu Liu,
+Xirui Kang, Yuchun Feng, Yinan Zheng, Jiayin Zou, Yilun
+Chen, Jia Zeng, et al. X-vla: Soft-prompted transformer as
+scalable cross-embodiment vision-language-action model. In
+International Conference on Learning Representations, pages
+60580–60606, 2026. 1, 2, 3, 11
+[42] Brianna Zitkovich, Tianhe Yu, Sichun Xu, Peng Xu, Ted
+Xiao, Fei Xia, Jialin Wu, Paul Wohlhart, Stefan Welker,
+Ayzaan Wahid, Quan Vuong, Vincent Vanhoucke, Huong
+Tran, Radu Soricut, Anikait Singh, Jaspiar Singh, Pierre
+Sermanet, Pannag R. Sanketi, Grecia Salazar, Michael S.
+Ryoo, Krista Reymann, Kanishka Rao, Karl Pertsch, Igor
+Mordatch, Henryk Michalewski, Yao Lu, Sergey Levine, Lisa
+Lee, Tsang-Wei Edward Lee, Isabel Leal, Yuheng Kuang,
+Dmitry Kalashnikov, Ryan Julian, Nikhil J. Joshi, Alex Ir-
+pan, Brian Ichter, Jasmine Hsu, Alexander Herzog, Karol
+Hausman, Keerthana Gopalakrishnan, Chuyuan Fu, Pete Flo-
+rence, Chelsea Finn, Kumar Avinava Dubey, Danny Driess,
+Tianli Ding, Krzysztof Marcin Choromanski, Xi Chen, Yev-
+gen Chebotar, Justice Carbajal, Noah Brown, Anthony Bro-
+han, Montserrat Gonzalez Arenas, and Kehang Han. RT-2:
+Vision-language-action models transfer web knowledge to
+robotic control. In Proceedings of The 7th Conference on
+Robot Learning, pages 2165–2183, 2023. 1
+10
+
+
+A. Simulation Implementation Details
+A.1. LIBERO and RoboTwin 2.0
+We use the official X-VLA checkpoints [41] for LIBERO
+and RoboTwin 2.0, and the official OpenPI pi05 libero
+checkpoint for π0.5 on LIBERO [14].
+For π0.5 on
+RoboTwin 2.0, we use the checkpoint released by Motus
+Robotics [1]. For π0.5 on LIBERO, we convert OpenPI’s
+released JAX pi05 libero weights to PyTorch using its
+checkpoint-conversion script. All four settings use PyTorch
+inference.
+All four configurations use K = 10 buffer slots. Each
+slot contains h consecutive low-level actions, giving a total
+horizon of H = Kh; a rolling update releases one slot. We
+do not perform any additional initialization. The first target
+action is predicted directly with a single denoising update.
+As rolling updates proceed, subsequent actions undergo pro-
+gressively more denoising steps before execution, until each
+action receives K updates in steady state.
+The temporal offset δp = p/K encodes the age of the
+VLM context. For π0.5, we encode δp with an MLP and add
+the resulting embedding to the flow-timestep embedding,
+jointly conditioning the action expert on context age and
+denoising progress. For X-VLA, we concatenate δp with the
+noisy action, proprioception, and flow-timestep embedding,
+and feed the combined features to the action encoder. All
+action slots share the same offset and use their individual
+flow timesteps.
+We fine-tune the released checkpoints described above
+to obtain the four RAVEL models. For π0.5, we freeze the
+vision–language backbone and train the action expert, ac-
+tion input/output projections, flow-timestep MLP, and added
+temporal-offset MLP. For X-VLA, we freeze the vision–
+language backbone and the soft prompts, and train the action
+Transformer and action input/output heads, including the in-
+put mapping extended to accept the temporal offset. Table 5
+summarizes the training and evaluation configurations for
+all four settings.
+During synchronous evaluation, each policy query uses
+one VLM prefill and ten action-expert forward passes. The
+baseline performs ten full-horizon denoising steps, while
+RAVEL performs ten rolling updates to produce H actions.
+For π0.5 on RoboTwin 2.0, the model predicts relative
+joint actions, expressed as offsets from the current robot state.
+Rolling denoising cannot directly reuse these relative actions
+across observations because their reference state changes as
+the robot moves. Interpreting a stored relative action with
+respect to a new state would change its intended joint target.
+We therefore store normalized absolute joint targets in the
+clean buffer and convert them to relative actions with respect
+to the latest state before each action-expert update. The pre-
+dicted clean relative actions are converted back to absolute
+targets before being written to the buffer. The paired noise
+remains in model coordinates. This conversion preserves the
+intended targets across rolling updates.
+A.2. Dynamic Object Manipulation
+DynamicVLA inference latency.
+Table 6 reports local
+RTX 4090 inference latency. With the same model configu-
+ration as the official release, our median full-model inference
+latency is 370.7 ms, compared with the 226 ms reported on
+RTX A6000 by the original paper [37]. Because DOM in-
+volves dynamic manipulation, slower inference in our local
+setup likely contributes to the gap between our reproduced
+success rates and those reported in the original paper.
+RAVEL.
+We extend DynamicVLA’s action expert with
+temporal-offset conditioning. The offset is concatenated
+with the action and flow-timestep embeddings before the
+action-time MLP, and its sinusoidal embedding conditions
+a gated residual adapter on the resulting action tokens.
+FOP comprises a ConvNeXt-Base image encoder [23], vi-
+sual/state projections, camera/state embeddings, and gated
+cross-attention adapters that inject current observations into
+the action expert.
+We freeze the VLM and train the action expert and tempo-
+ral adapter for 100K steps with global batch size 15, learning
+rates 10−6 and 3×10−5, respectively, and progressive noise.
+FOP training starts from this checkpoint. With the policy and
+image encoder frozen, we train its projections, embeddings,
+and adapters for 50K steps with global batch size 120 and
+learning rate 10−4.
+DynamicVLA predicts relative actions: end-effector pose
+targets expressed relative to the reference robot state, with
+absolute gripper commands. To reuse the buffer across
+changing reference states, we apply the same coordinate
+conversion as for π0.5 on RoboTwin 2.0 (Appendix A.1).
+DOM execution timeline.
+DOM advances the environ-
+ment at 25 Hz during policy inference and compensates for
+simulation slowdown when determining result availability.
+We follow this timing convention in our evaluation.
+We emulate asynchronous context availability within
+a single policy process by executing VLM encoding and
+action-expert updates serially. Each inference cycle first
+updates the rolling action buffer using the previous VLM
+context, then encodes the query observation, and finally up-
+dates the buffer using the newly computed context. The
+temporal offset is computed from each action block’s target
+step and the source observation used to generate its VLM
+context. Serial execution allows us to apply the environ-
+ment’s time compensation at each stage while preserving
+this order.
+The control period is 40 ms, each action block contains
+two actions (80 ms), and the nominal VLM query interval is
+11
+
+
+Table 5. Training and evaluation configurations for synchronous evaluation. Batch size is global; steps denote fine-tuning steps for RAVEL.
+EE denotes end-effector pose.
+Benchmark
+Backbone
+Action representation
+H
+h
+Steps
+Batch
+LIBERO
+π0.5
+Relative EE pose
+10
+1
+5K
+128
+LIBERO
+X-VLA
+Absolute EE pose
+30
+3
+5K
+128
+RoboTwin 2.0
+π0.5
+Relative joint position
+30
+3
+10K
+128
+RoboTwin 2.0
+X-VLA
+Absolute EE pose
+30
+3
+10K
+128
+Table 6. DynamicVLA inference latency on an NVIDIA RTX 4090.
+P50 and P95 denote the median and 95th percentile.
+Component / inference path
+P50 (ms)
+P95 (ms)
+VLM encoding
+63.47
+84.34
+Action expert
+31.75
+48.75
+Action expert with FOP
+41.4
+58.6
+Full model
+370.7
+433.5
+four control steps (160 ms). A query expires when the simu-
+lator reaches four control steps after its source observation.
+On expiry, the runtime stops further stages and suppresses
+action blocks that have not yet been released; blocks already
+released remain scheduled. If no valid action is available
+for a control step, the simulator holds the previous com-
+mand. Exceeding the cycle budget can therefore reduce the
+frequency of fresh action updates.
+Table 7 reports the P50 and P95 computation times of
+the full serial cycle, with and without FOP. Overrun denotes
+the percentage of complete computation cycles exceeding
+the 160 ms budget. Most complete computation cycles fit
+within this budget, with overrun rates of 2.52% without
+FOP and 11.39% with FOP. When a query expires, pending
+action updates are discarded, and the robot holds its pre-
+vious command if no scheduled action is available. This
+reduces the frequency of fresh corrections and can impair
+tracking of moving objects. With FOP, serial cycles take
+longer to compute and exceed the 160 ms budget more fre-
+quently. Nevertheless, success increases from 44.06% to
+46.94%, supporting the effectiveness of incorporating fresh
+observations through FOP.
+VLASH.
+Following VLASH’s training framework, we im-
+plement adaptation training for DynamicVLA in our local
+codebase, fine-tuning the VLM backbone and action expert.
+Training uses global batch size 128, with learning rates of
+5 × 10−5 for the action expert and 10−6 for the VLM back-
+bone. Training pairs the original images and language with a
+future-state anchor and a demonstration action chunk shifted
+by a sampled delay of up to ten control steps. The anchor is
+Table 7. RAVEL serial-cycle computation time on DOM. Each
+sample sums the two expert updates and VLM encoding, excluding
+compensation sleeps. Only cycles with all three stages completed
+are included; startup and episode-tail cycles are excluded. The last
+column gives the percentage exceeding the 160 ms computation
+budget.
+Configuration
+P50 (ms)
+P95 (ms)
+Overrun (%)
+Without FOP
+115.43
+149.94
+2.52
+With FOP
+133.17
+173.89
+11.39
+the preceding demonstration action’s pose, or the observed
+state at zero delay. We express the shifted pose targets rela-
+tive to this anchor and optimize the flow-matching loss over
+the 20-action chunk, keeping gripper targets absolute. We
+select the best-performing checkpoint among 10K, 20K, and
+30K steps, which is the 20K-step checkpoint. At inference,
+VLASH uses ten denoising steps per 20-action chunk and
+requests a new chunk when ten actions remain, giving a
+400 ms overlap window. It estimates the handoff state from
+the predecessor’s absolute action target and decodes new
+relative actions against that state, with action quantization
+ratio one. Predicting relative actions may make this adapta-
+tion sensitive to errors in the estimated handoff state: during
+training, both the conditioning state and the relative action
+targets depend on the chosen reference state. At inference,
+the estimated state conditions the prediction and anchors its
+decoding, but may differ substantially from the state actually
+reached at execution. This mismatch may contribute to the
+poor adaptation results.
+FASTER.
+Following FASTER’s training framework, we
+implement adaptation training for DynamicVLA in our local
+codebase, fine-tuning the VLM backbone and action expert.
+Training uses global batch size 128, with learning rates of
+2.5 × 10−5 for the action expert and 10−6 for the VLM
+backbone. We mix constant and horizon-aware denoising
+schedules with probability 0.5, using α = 0.6, u0 = 0.9,
+and a maximum training delay of ten steps, and evaluate
+the 30K-step checkpoint. At inference, FASTER uses ten
+12
+
+
+denoising steps over a 20-action horizon, an assumed delay
+of four control steps (160 ms), and an execution horizon of
+12 actions (480 ms). The same α and u0 are retained, and
+inference runs asynchronously without compilation. Using
+the baseline constant-schedule, direct full-chunk inference
+with the same checkpoint yields 28.56% success under time
+compensation, comparable to the baseline DynamicVLA
+model and higher than the 23.78% achieved with FASTER
+inference. This indicates that the checkpoint retains task
+capability. We qualitatively observed abrupt changes in
+FASTER’s output actions. This may be because using fewer
+denoising steps for near-term actions is less well suited to
+predicting relative actions, leading to these discontinuities.
+A.3. Effect of Rolling Refinement
+We investigate the benefit of rolling refinement over generat-
+ing complete action chunks for dynamic control. Specifically,
+we examine whether access to updated observations during
+denoising is sufficient when actions are still generated as
+complete chunks. We evaluate full-chunk denoising with
+temporal-offset conditioning, both with and without FOP.
+The action expert is initialized from the released Dynam-
+icVLA checkpoint and trained on shifted observation–action
+pairs for 100K steps, using a shared noise level across each
+chunk and explicit temporal-offset conditioning. At infer-
+ence, CI & LAAS schedules 20-action chunks generated
+with ten denoising steps and a fixed eight-step temporal off-
+set. The FOP variant starts from this trained expert and
+trains the FOP adapters for 100K steps. During full-chunk
+denoising, FOP encodes the latest image and robot state at
+steps 1 and 6. The expert uses the resulting features through
+cross-attention at every denoising step, reusing them until
+the next refresh. Both variants are evaluated on 90 DOM
+scenes with 20 trials per scene.
+With temporal alignment at inference, the trained full-
+chunk policy achieves 16.78% success, compared with
+35.50% for the original CI & LAAS baseline. Adding FOP
+raises success to 21.94% (Table 8).
+A full-chunk policy completes all ten denoising steps be-
+fore releasing new actions. Across the completed evaluation
+episodes, the logged inference time, excluding sleeps used
+to align simulation timing, has a P50/P95 of 370/458 ms
+without FOP and 449/525 ms with FOP. Generation spans
+a median of nine and eleven control steps, respectively. Al-
+though inference uses temporal alignment, new actions be-
+come available only after the full chunk has been generated.
+FOP improves success by incorporating fresh observations,
+while the wait for full-chunk generation continues to limit
+response speed.
+These results suggest that temporally shifted training and
+temporal-offset conditioning alone are insufficient to im-
+prove full-chunk control. In RAVEL, streaming-aligned
+training works together with rolling refinement: partially
+Table 8. Full-chunk denoising on DOM, with 1,800 episodes per
+setting. Elapsed control steps reports the median number of control
+steps elapsed during chunk generation.
+Configuration
+Success rate
+Elapsed control steps
+Full-chunk
+16.78%
+9
+Full-chunk + FOP
+21.94%
+11
+denoised future actions persist across updates, allowing each
+update to incorporate updated context and fresh observa-
+tions, refine the buffer, and release its head actions. This
+progressively corrects future actions before execution and
+reduces the wait for new actions compared with generating
+a complete chunk from scratch.
+B. Real-World Evaluation Details
+All three tasks use a seven-degree-of-freedom UFACTORY
+xArm 7 robot and two RealSense cameras. Images are
+captured at 30 Hz, and the robot operates at a nominal
+control rate of 30 Hz.
+We collect demonstrations using
+GELLO [35]. Policy inference runs on a workstation with
+an NVIDIA GeForce RTX 5090 GPU, using Ubuntu 22.04,
+PyTorch 2.7.1, and CUDA 12.8.
+B.1. Task Setups
+For table-tennis return and conveyor-belt grasping, we com-
+pare Sync, Naive Async, RTC, VLASH, and RAVEL.
+Each method uses the same demonstration dataset within a
+task, with inference parameters selected separately for each
+method.
+Table-Tennis Return.
+The robot uses a paddle to inter-
+cept and return an incoming ball (Figure 8). A ball launcher
+serves the incoming balls to provide consistent conditions
+across methods. The policies use joint-state feedback to pre-
+dict joint-position targets. Successful execution requires the
+paddle to reach the ball’s path and swing at the appropriate
+time. We collect 299 teleoperated trajectories for training.
+Conveyor-Belt Grasping.
+A conveyor belt moves a cube
+through the robot’s workspace. The robot must align the
+gripper with the moving cube, close the gripper, and lift the
+cube from the belt. Inference latency can cause the cube to
+pass the grasp point before the gripper closes. We collect
+272 teleoperated trajectories for training.
+Tennis-Ball Grasping.
+We compare Sync, Naive Async,
+RTC, and RAVEL over 20 trials per method, with a 30-s
+timeout. Success requires grasping the ball and placing it in
+the basket.
+13
+
+
+Figure 8. Real-world table-tennis return setup, with an xArm7
+robot equipped with a paddle and a ball launcher.
+We collect 66 teleoperated demonstrations at 30 Hz (10.4
+minutes), using 64 for training and two for validation. The
+policies use two camera views and predict joint targets and
+gripper commands.
+B.2. Training Configurations
+Table-Tennis Return and Conveyor-Belt Grasping.
+Table-tennis return and conveyor-belt grasping follow the
+same training procedure, with a separate policy trained on
+each task’s demonstrations. For each task, we first fine-tune
+pretrained π0.5 using rank-64 LoRA adapters in the action
+expert, together with trainable action and flow-timestep pro-
+jections, for 10K steps to obtain the task policy. Sync, Naive
+Async, and RTC use this checkpoint directly, without further
+training; they differ in their inference and execution proce-
+dures. VLASH and RAVEL both start from this task policy
+and train for an additional 10K steps on the same task data.
+VLASH updates the full model, whereas RAVEL trains the
+action expert with the VLM backbone frozen. For RAVEL,
+streaming-aligned training pairs earlier observations with
+action targets for later control steps and conditions the action
+expert on the corresponding temporal offset. A position-
+dependent noise schedule matches the partially denoised
+action buffers encountered during rolling inference. Table 9
+summarizes the training settings used for both tasks.
+Tennis-Ball Grasping.
+The task policy is fine-tuned from
+pretrained π0.5. Sync, Naive Async, and RTC use its 10K-
+step checkpoint directly; RAVEL starts from the same check-
+point and trains for a further 5K steps. Table 10 summarizes
+the training configurations.
+Table 9. Training configurations shared by table-tennis return and
+conveyor-belt grasping. Each task uses its own task policy and
+demonstration dataset. Steps for VLASH and RAVEL denote addi-
+tional training after task-policy fine-tuning. Batch size is global.
+Setting
+Task policy
+VLASH
+RAVEL
+Initialization
+π0.5
+Task policy
+Training scope
+LoRA
+Full model
+Action expert
+Trainable parameters
+29.89M
+3.35B
+431.15M
+Training steps
+10K
+10K
+10K
+Batch size
+128
+128
+64
+Learning rate
+5 × 10−5
+5 × 10−5
+5 × 10−5
+LR decay steps
+20K
+10K
+10K
+Warmup steps
+500
+500
+250
+Table 10. Training configurations for tennis-ball grasping.
+Setting
+Task policy
+RAVEL
+Initialization
+π0.5
+Task policy
+Training scope
+LoRA
+Action expert
+Trainable parameters
+29.89M
+431.15M
+Training steps
+10K
+5K
+Batch size
+128
+128
+Learning rate
+5 × 10−5
+10−5
+LR decay steps
+10K
+5K
+Warmup steps
+500
+250
+All configurations use AdamW, weight decay 10−10, and
+gradient clipping norm 1.0. Batch size is global.
+B.3. Evaluation Metrics
+Observation age.
+For both dynamic tasks, observation age
+measures the elapsed time from the policy’s receipt of the
+source image used to generate an action to the dispatch of
+that action to the robot. We report the median (P50) and 95th
+percentile (P95) in milliseconds. The measurement ends
+at command dispatch and excludes the subsequent physical
+execution time. Success rates are computed over trials, while
+observation age describes the freshness of visual information
+at action dispatch.
+High-frequency residual power.
+Inspired by the end-
+effector spectral-power analysis of Sojib et al. [30], we define
+EHF using linear detrending, length normalization, and the
+1–15 Hz frequency band. We resample TCP positions at
+30 Hz and divide each trajectory into non-overlapping 3-s
+windows. Within each window, we subtract a fitted linear
+trend from each position coordinate and sum the remaining
+14
+
+
+spectral power at frequencies of 1 Hz and above:
+EHF =
+X
+d∈{x,y,z}
+X
+1 Hz≤f≤15 Hz
+cf
+N 2 |F[xd(t) −(adt + bd)] (f)|2 ,
+(7)
+where xd(t) is the TCP position along axis d, adt + bd is
+its fitted trend, and N is the number of samples in the win-
+dow. F denotes the unnormalized discrete Fourier transform.
+Within the selected band, cf = 2 for 1 ≤f < 15 Hz and
+cf = 1 at the 15 Hz Nyquist frequency. We take the median
+window score for each trajectory.
+TCP jerk.
+We resample measured Cartesian velocity at
+30 Hz and estimate its second derivative using a local cubic
+fit:
+JRMS =
+v
+u
+u
+t 1
+M
+M
+X
+i=1
+∥j(ti)∥2
+2,
+j(ti) = d2v(t)
+dt2
+
+t=ti
+,
+(8)
+where v(t) is the measured Cartesian TCP velocity, j(ti)
+is the estimated jerk vector, and M is the number of valid
+samples in the analysis interval. We compute both metrics
+over each complete recorded trajectory, including success-
+ful and failed attempts. Table 4 reports the median of the
+trajectory-level scores for each method.
+Both smoothness metrics depend on motion speed and
+range: slower or smaller movements can yield lower scores.
+They should therefore be interpreted alongside task success.
+15

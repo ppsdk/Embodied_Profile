@@ -1,0 +1,2 @@
+hiagent[openai] @ git+https://github.com/humanoidintelligence/hiAgent.git@fea9c93a127b349507914510aaf22d97a2da521d
+turborua @ git+https://github.com/Littleor/TurboRUA.git@ad52e0e4eb92aebdc8c2e28c71e3942529e300df

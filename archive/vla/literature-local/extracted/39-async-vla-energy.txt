@@ -1,0 +1,1177 @@
+Task-Level Compute Energy of Asynchronous VLA Execution:
+A Preregistered Real-Robot Study
+Ruiyang Zhang, Tinghua Zhang, and Wu Yuan∗
+Abstract— Asynchronous execution lets a vision-language-
+action (VLA) policy compute its next action chunk while the
+robot keeps moving, removing the waits of blocking execution.
+Whether this lowers compute energy on a real robot, with failed
+attempts counted, is an open question. We compare blocking
+with fixed-grid asynchronous execution of a fine-tuned π0.5
+policy on a Jetson Thor driving an SO101 arm in a pick-
+and-place task at a 50 ms action period, measuring compute-
+platform input energy over whole attempts. In a preregistered
+study with automatic completion detection and 246 paired
+blocks, the Hodges–Lehmann paired difference was −144 J
+per attempt (95% interval −174 to −112), and mean energy
+was 20% lower where both attempts completed on the first
+pass. The total-energy ratio was 0.92 (0.82 to 1.04, including
+one). Timeouts made up 17% of attempts under each contract
+but accounted for about half the energy. A descriptive model
+attributes most of the first-pass saving to the removed wait
+and the higher cost of asynchronous timeouts to additional
+requests. At the measured costs, mean energy breaks even if
+asynchronous execution times out 3.9 percentage points more
+often.
+I. INTRODUCTION
+Vision-language-action (VLA) policies map camera im-
+ages, the robot state and a language instruction to a chunk
+of future actions [1], [2]. On an embedded GPU platform,
+one inference of such a policy takes several hundred mil-
+liseconds, which is several control periods. How the con-
+troller bridges this time is a deployment choice that we call
+the execution contract. Under blocking execution the robot
+executes part of a chunk and then waits for the next chunk.
+Under asynchronous execution the next chunk is computed
+while the current one is still being executed, and the robot
+does not pause [3], [4].
+Asynchronous execution has been developed for respon-
+siveness, smooth motion and shorter task time [3]–[5]. It can
+also reduce compute energy: a shorter attempt reduces the
+time for which the platform draws tens of watts between
+inferences. The two contracts, however, do not execute the
+same actions. Asynchronous execution acts on older obser-
+vations, which may change how often the task fails [6], and
+issues inference requests at a higher rate, and every request
+costs energy. Delay compensation improved the success rate
+of asynchronous execution on a physical robot [7]. A failed
+attempt that runs to its time limit costs several times as much
+as a successful one. Whether asynchronous execution saves
+compute energy at the task level is therefore an empirical
+The authors are with the Department of Biomedical Engineering, The
+Chinese University of Hong Kong, Hong Kong SAR, China. ∗Corresponding
+author: Wu Yuan (wyuan@cuhk.edu.hk).
+question, and answering it requires a physical robot and a
+measure that counts failed attempts.
+Existing measurements do not answer this question. Sys-
+tem studies of VLA inference report latency, memory and
+energy per inference call or over simulated episodes [8]–
+[10]. Zhou et al. [9] also measure the power of the inference
+hardware and of the arm during task execution on a physical
+robot, across hardware platforms. Li et al. [11] show that
+per-call metrics do not determine the cost of executing a
+task. ActTune [12] counts failed episodes in its energy per
+successful task, in simulation. Jung et al. [10] characterize
+VLA workloads, including π0.5 on a Jetson Thor, and evalu-
+ate inference that overlaps with execution. Their closed-loop
+evaluation runs in the LIBERO simulator, measures the GPU
+and CPU rails, averages energy over successful episodes, and
+derives the control period from the inference time and the
+overlap fraction. On physical arms, SkipVLA [13] reports the
+per-trial energy of a Jetson Thor for a hybrid of planner and
+VLA, over successful trials only. VLA-ULAP [14] derives
+the energy per successful episode from per-call costs, without
+the time between calls. A comparison of execution contracts
+on a physical robot that counts failed attempts, at a fixed
+control period and at the input of the compute platform, has
+not been reported.
+We compare blocking and fixed-grid asynchronous execu-
+tion of a fine-tuned π0.5 policy [2] on an NVIDIA Jetson
+Thor [15] that drives an SO101 arm [16] in a pick-and-place
+task. The contributions are as follows.
+1) Evaluation. A preregistered [17], paired comparison on
+a physical robot that counts every analyzed attempt,
+failed or not, at the input of the compute platform
+and at a fixed action period. A load cell under the
+target bowl detects completion automatically. After two
+studies in which an operator’s key press marked com-
+pletion (Section III-F), a confirmatory study (Study 3,
+264 planned paired blocks) compares the contracts, and
+an estimation study (Study 4) crosses them with the
+number of flow steps.
+2) Finding. The typical paired difference favored asyn-
+chronous execution by 144 J, with 20% lower mean
+energy in blocks where both attempts completed on
+the first pass, but a saving in mean energy over all
+attempts was not established. Timeouts made up about
+17% of attempts under each contract but accounted for
+about half of all energy, and an asynchronous timeout
+cost more than a blocking one.
+3) Implication for deployment. At the measured costs,
+break-even occurs when the asynchronous timeout rate
+arXiv:2612.12567v1  [cs.RO]  8 Dec 2026
+
+
+exceeds the blocking rate by 3.9 percentage points for
+mean energy or 2.7 points for energy per completed
+task. A post hoc descriptive two-term model, which
+also predicts the mean energy of the 88 attempts of
+Study 4 at the same setting within 0.1%, assigns most
+of the first-pass saving to the removed wait and the
+extra cost of a timeout to its additional requests.
+The registration, protocol, code, data and deviation log are
+archived, and the anonymized copy prepared for review is
+available.1
+II. EXECUTION CONTRACTS AND ENERGY BOUNDARY
+A. Policy and Control Loop
+All studies use one π0.5 checkpoint, fine-tuned for 2,000
+updates on 45 teleoperated demonstrations of the task, 11 of
+which include a new grasp after a failed grasp or a drop.
+Inference runs in PyTorch on the GPU without compilation,
+with bfloat16 parameters in the language and action trans-
+formers and float32 vision and normalization components.
+Both cameras are configured at 640×480 pixels and 30
+frames per second, and each image is resized with padding
+to 224×224. The policy takes the front and wrist camera
+images, the measured joint positions and the instruction as
+input and predicts a chunk of H = 50 actions. Each action
+is a set of six absolute joint targets, five for the arm and
+one for the gripper. A chunk is generated by integrating a
+flow-matching model [18] from Gaussian noise in n equal
+steps, where n is the number of function evaluations (NFE),
+6 unless stated otherwise. The controller sends one action
+every P = 50 ms, the rate of the teleoperated demonstrations,
+and uses k = 30 actions of each chunk. Before a target is
+sent, a guard that is the same under both contracts clips it
+to the calibrated joint range, limits the change of each arm
+joint target to 1.2◦per step (24◦/s), and bounds how far a
+closing gripper target may lead the measured position. A
+joint that lags its target by more than 20◦stops the attempt.
+In Study 3 an inference request took a median of 0.38 s and
+at most 0.42 s from submission to result, about eight control
+periods.
+B. The Two Contracts
+Blocking. The controller sends rows 0 to 29 of a chunk,
+captures an observation after the last of them, submits an
+inference request and waits for the result. During the wait
+no new action row is consumed: the arm joints keep their
+last targets, and the gripper may continue to track its last
+requested target.
+Asynchronous, fixed grid. Chunks are adopted on a fixed
+grid of 30 steps. The request for chunk q ≥1 is submitted
+d = 10 steps (0.5 s) before step 30q, with the observation
+captured at that moment, and the robot continues with the
+current chunk. At step 30q the controller adopts the new
+chunk and executes its rows 10 to 39, because rows 0 to 9
+1https://figshare.com/s/9c40d5100a6965919c2d.
+The
+original registration is on OSF (https://osf.io/jcv8z/), under
+embargo until 27 November 2030.
+20
+40
+60
+80
+100
+Blocking
+(a)
+Model call
+Waiting
+Sending actions
+0
+10
+20
+30
+Time from policy start (s)
+20
+40
+60
+80
+100
+Asynchronous
+(b)
+Input power (W)
+Fig. 1.
+Input power of the compute platform during one paired block
+(Study 3, session 4, block 7; both attempts completed on the first pass): (a)
+blocking, (b) asynchronous execution. Shaded spans are model calls. The
+strip above each trace shows when the controller was sending actions (filled)
+and when it was waiting for a chunk (blank). Blocking execution waits at
+every request; asynchronous execution waits only for its first chunk.
+describe steps that have already passed. Only the first chunk,
+which is requested at step 0 and executed from row 0, is
+preceded by a wait. A result that is not ready at its adoption
+step would end the attempt as an abort, which did not occur
+in any analyzed attempt. At adoption, the observation from
+which an asynchronous chunk was computed is already ten
+steps old. The chunk is executed up to row 39 instead of row
+29 and is not conditioned on the actions already committed,
+unlike real-time chunking [4]. The comparison is therefore
+between two complete execution contracts, not an isolated
+effect of overlapping inference.
+Fig. 1 shows the input power during one paired block.
+Power is about 27 W outside model calls and, during a model
+call, rises to peaks above 90 W and averages about 56 W.
+Under blocking execution each model call falls in a wait,
+whereas under asynchronous execution it overlaps with the
+execution of the current chunk.
+C. Energy Boundary
+Energy is measured at the input of the compute platform.
+The Jetson AGX Thor developer kit has an INA238 monitor
+on its carrier board that reports the input power (VIN) of the
+whole kit, module and carrier board [19]. A separate process
+polled it every 20 ms. Each reading was time-stamped at the
+midpoint of the read, and power was integrated with the
+trapezoid rule. Read back after the studies under the same
+system software, the monitor averaged 16 conversions of
+84 µs on each of three channels, so each reading covers a
+conversion cycle of about 4 ms in every 20 ms. After the
+studies, an uncalibrated USB-C meter (Juwei J7-c) in the
+supply line indicated 0.1 to 1.1% less energy than the monitor
+(0.03 to 0.66 W in mean power) over six 10-min windows
+at steady loads of about 26, 43 and 62 W, with no policy
+running. The integral runs from the start of the policy to the
+end of the drain, that is, until any inference still outstanding
+at the stop has finished and the queued task records have
+been written. An attempt that has not ended 120 s after its
+
+
+start is stopped and counted as a timeout. Every analyzed
+attempt contributes its full energy, whatever its outcome. The
+two cameras and the load-cell interface (about 0.45 W by
+specification) are powered from the kit’s USB ports and are
+inside this boundary. The servos of the arm have a separate
+supply and were not measured. No idle power is subtracted.
+We call this quantity compute-platform energy.
+III. EXPERIMENTAL DESIGN
+A. Platform and Task
+The robot is an SO101 arm [16] with six position-
+controlled servos. The robot interface and the policy imple-
+mentation are based on LeRobot [20], and the safety guards,
+the data and training adapters, and the execution logic of the
+two contracts were written for this project. The computer
+is an NVIDIA Jetson AGX Thor developer kit [15] in its
+default 120 W power mode, with clock frequencies capped
+by that mode and not locked. The task is to pick up a 6 g cube
+with 25 mm sides and place it in a bowl of 125 mm diameter
+(Fig. 2). The cube starts in a fixed orientation at one of 44
+holes of a perforated board, grouped into four spatial strata
+of 11. Four holes next to the arm base had been excluded
+before the first study, after pilot failures there. An operator
+places the cube and starts the attempt. The two attempts of
+a block use the same hole and the same sequence of initial
+noise for the flow model.
+B. Automatic Completion Detection
+The bowl is fixed to a hinged lever that rests on a load cell
+(FUTEK LSB201, 5 lb capacity; Fig. 2(b)), and a detector
+process on a reserved CPU core reads the load about 100
+times per second. The attempt ends when the load, taken
+relative to its mean over the 2 s before the start and smoothed
+over 0.2 s, has stayed between 4.5 and 15 g for 0.5 s with a
+range of at most 1.5 g. The lever amplifies a load at the
+center of the bowl about 3.8-fold at the sensor (moment
+arms of 190 mm and 50 mm). The sensor interface reports
+uncalibrated gram-equivalent readings, and the 6 g cube reads
+about 11 g. The rule was developed in 100 pilot attempts that
+enter no analysis, and it was frozen before registration.
+After collection and before any analysis by contract,
+one author audited the detector against phone video of the
+sessions. None of the 108 timeouts of the primary analyses
+showed a cube resting in the bowl undetected. The audit
+covered 51 of the 408 detector stops in Study 3 and 23 of the
+149 in Study 4: every stop that met fixed signal criteria and
+a random sample of the others. The cube was in the bowl in
+every audited stop. For 20 audited items the match between
+video and attempt rests on that author’s confirmation.
+C. Registration, Analysis and Sample Size
+The hypothesis, design, detection rule, retention rules and
+analysis of both studies were registered on OSF before the
+first formal attempt, with the code, the schedules and a
+detailed protocol bound to the registration by hash.
+Study 3 has one confirmatory hypothesis: the Hodges–
+Lehmann (HL) estimate [21] of the paired energy difference,
+44 cube positions (row, column)
+(2, 4)
+(7, 11)
+Cube
+Bowl
+Wrist camera
+SO101 arm
+Lever
+Hinge
+Load cell
+(a)
+Hinge
+Load cell
+Lever
+Bowl
+(b)
+4
+5
+6
+7
+8
+9
+10
+11
+Column
+2
+3
+4
+5
+6
+7
+Row
+1
+0
+0
+2
+0
+0
+2
+2
+0
+0
+1
+0
+0
+0
+0
+0
+0
+2
+1
+0
+0
+1
+0
+1
+0
+0
+0
+0
+1
+1
+1
+1
+5
+2
+1
+5
+3
+2
+2
+3
+0
+0
+0
+0
+0
+0
+1
+1
+4
+4
+3
+3
+1
+2
+1
+1
+0
+0
+0
+0
+3
+3
+0
+1
+0
+0
+1
+0
+0
+1
+1
+1
+0
+0
+0
+0
+2
+0
+0
+0
+1
+1
+3
+1
+2
+1
+0
+0
+Blocking (left half)
+Asynchronous (right half)
+(c)
+Fig. 2. Workspace and completion detector. (a) Top view; the outline marks
+the 44 cube positions, indexed by row and column of the perforated board
+(hole pitch 25 mm). (b) Side view of the completion detector: the bowl rests
+on a hinged lever that presses on a load cell. Photograph backgrounds were
+removed, and the top view was rectified to the board plane. (c) Timeouts
+per cube position in the primary analysis of Study 3, under blocking (left
+half) and asynchronous execution (right half), out of five or six attempts
+per contract. The four positions next to the arm base were excluded before
+the studies.
+asynchronous minus blocking, is below zero. With Di the
+difference in block i, the estimate is the median of all
+averages (Di + Dj)/2 with i ≤j, the pseudomedian of the
+differences. We call it the typical paired difference and esti-
+mate the mean paired difference separately. The hypothesis
+is supported if the upper end of the 95% interval is below
+zero. The interval is a percentile bootstrap over the 44 holes
+with 10,000 resamples. Each resample draws holes with
+replacement and includes all blocks of each drawn hole. The
+registered secondary quantities, with intervals from the same
+resamples and no decision rule, are the total-energy ratio, the
+mean paired difference, the timeout-rate difference, a three-
+term decomposition of the mean difference with its break-
+even timeout-rate difference (Section IV-D), and the energy
+per autonomous completion (the total energy of all attempts
+divided by the number of autonomous completions). The
+sensitivity analyses in the upper part of Table II were also
+registered, and analyses added after the registered analysis
+are marked post hoc.
+Study 3 was planned as 264 paired blocks, 44 holes in
+six rounds, in 12 sessions of 22 blocks, each balanced over
+the strata and over which contract runs first. The sample size
+was set by collection capacity, and the registration states that
+the mean might remain unresolved. Study 4 has 44 blocks of
+
+
+four attempts, both contracts at NFE 3 and NFE 6, one block
+per hole in four sessions, with the order within a block from a
+Williams design [22], and no hypothesis. Every session starts
+with a warm-up attempt that is not analyzed. The operator’s
+schedule named the hole and not the contract. The contract
+can be recognized from the motion once an attempt runs,
+but completed attempts are ended by the detector, not by the
+operator. Outcome labels and the detector audit were frozen
+before any analysis by contract, and the registered analysis
+was then run once.
+D. Sample Flow and Deviations
+Sessions 1 to 11 of Study 3 ran as planned, with 484 for-
+mal attempts. The raw records of the first run of session 12,
+with 36 formal attempts, were overwritten, and the session
+was repeated in full (44 formal attempts). The registered
+rules allow an attempt to be replaced only by an eligible
+equipment re-run, which the repeat was not, and do not fill
+a missing cell. Before any analysis by contract we therefore
+fixed the primary analysis as the 246 of 264 blocks whose
+first execution is on record (492 attempts) and excluded the
+18 blocks of the lost run. Table II also gives the estimates
+with the repeated attempts used instead (264 blocks) and
+with session 12 left out (242 blocks). All 176 attempts of
+Study 4 are analyzed.
+Three attempts of the primary analyses were ended by
+the operator: two with the safety stop (one blocking attempt
+in Study 3 and one asynchronous attempt at NFE 6 in
+Study 4) and one by a mistaken key press (an asynchronous
+attempt at NFE 3 in Study 4). Their energy is included, and
+they are counted as “other” rather than as completions. The
+deviation log in the archived materials lists these and all
+other deviations.
+E. Outcome Labels
+Whether an attempt completed on the first pass or after
+a recovery (a new grasp after a failed grasp or a drop) is
+used only in the descriptive analyses of Section V. Following
+the registered procedure, a vision-language model (GPT-6.2
+Sol, OpenAI) labeled anonymized onboard frames, blind to
+contract, energy and order. One author then reviewed, from
+frames and video clips with the attempt number masked,
+every recovery label, every completed attempt on which the
+model could not decide between the two (148 of the 540
+recorded attempts of Study 3, which are 528 formal attempts
+and 12 warm-ups), every conflict with the stop event, and
+a random sample of first-pass labels. The review changed
+none of the model’s 26 recovery labels and none of 40
+sampled first-pass labels (exact 95% lower bound of the latter
+agreement, 91%).
+F. Operator-Ended Studies
+Studies 1 and 2 used the same system and locally frozen
+protocols, with an operator’s key press marking completion.
+In Study 1 the point estimate of mean energy per attempt
+was 11 to 26% lower under asynchronous execution in four
+settings of NFE and k, with every 95% interval including
+zero. Study 2 used the settings of Study 3 in 80 paired blocks:
+the HL difference was −102.7 J (−150.2 to −47.9), the total-
+energy ratio 1.060 (0.846 to 1.311), and 6 blocking and 10
+asynchronous attempts timed out. Studies 1 and 2 do not
+enter the primary analysis of Study 3.
+IV. CONFIRMATORY STUDY (STUDY 3)
+A. Sample, Outcomes and Timing
+The primary analysis uses 246 of the 264 planned blocks
+(492 attempts; Section III-D). Each contract produced 204
+autonomous completions (Table I). Blocking execution had
+41 timeouts and one safety stop, and asynchronous execution
+had 42 timeouts. Both attempts of a block timed out in
+17 blocks, only the blocking attempt in 24, and only the
+asynchronous attempt in 25. Timeouts were concentrated
+at the same holes under both contracts (Fig. 2): 16 of the
+44 holes had none, and eight adjacent holes close to the
+arm base (rows 4 and 5, columns 4 to 7) held 42 of the
+83. In the timeouts at these holes the arm was observed
+to keep retrying the grasp until the time limit. In a post
+hoc split by position, the timeout rates under blocking and
+asynchronous execution were 44% and 49% at these eight
+holes (45 blocks), against 10.4% and 10.0% at the other
+36 (201 blocks). With holes resampled within each group,
+the total-energy ratio was 1.045 (0.825 to 1.351) and 0.872
+(0.763 to 0.989). The eight holes were identified from the
+outcomes, so this split is descriptive.
+Actions were sent on a 50 ms grid. The interval between
+consecutive software send times, extracted post hoc, had a
+median within 0.4 ms of 50 ms under both contracts. Under
+asynchronous execution its 99th percentile was 67 to 68 ms
+and its maximum 77 ms (196,142 intervals). Asynchronous
+execution never entered the wait state after its first chunk
+in any of its 246 attempts, and every later inference result
+was ready at least 79 ms before its adoption step (median
+114 ms).
+B. Primary Result
+The registered hypothesis is supported. The HL paired
+difference, asynchronous minus blocking, is −144.3 J per
+attempt (95% interval −174.4 to −112.5), and 193 of the
+246 paired differences are negative (Fig. 3). The median
+paired difference (post hoc) is −150.5 J. The per-session HL
+estimate is negative in every session: between −79.0 and
+−195.5 J in sessions 1 to 11, and −2.6 J in session 12, which
+retains four blocks.
+C. Total and Mean Energy
+Over all attempts, the total-energy ratio was 0.923 (95%
+interval 0.815 to 1.039), with the interval including one.
+The mean paired difference is −116.9 J (−292.1 to 58.5).
+Energy per autonomous completion has the same ratio,
+because both contracts completed 204 attempts, with a wider
+interval (0.765 to 1.116). The timeout-rate difference is 0.4
+percentage points (−5.3 to 6.4). The registered exploratory
+estimate that pools Studies 2 and 3 (326 blocks, no interval
+
+
+TABLE I
+STUDY 3: OUTCOMES AND REGISTERED ESTIMATES (246 PAIRED
+BLOCKS). ESTIMATES ARE ASYNCHRONOUS RELATIVE TO BLOCKING,
+WITH 95% INTERVALS.
+Per contract
+Blocking
+Asynchronous
+Attempts
+246
+246
+Autonomous completions
+204
+204
+on the first pass
+193
+191
+after a recovery
+11
+13
+Timeouts
+41
+42
+Other (safety stop)
+1
+0
+Mean energy per attempt (J)
+1518.3
+1401.4
+Median duration (s)
+31.2
+23.4
+Energy per completion (J)
+1830.9
+1689.9
+Share of energy in timeouts
+43%
+51%
+Estimate
+Value
+95% interval
+HL paired difference (J)
+−144.3
+−174.4 to −112.5
+Total-energy ratio
+0.923
+0.815 to 1.039
+Mean paired difference (J)
+−116.9
+−292.1 to 58.5
+Timeout-rate difference (pp)
+0.4
+−5.3 to 6.4
+Energy per completion, ratio
+0.923
+0.765 to 1.116
+Cost decomposition (1) (J):
+non-timeout cost
+−166.9
+−235.6 to −105.7
+timeout rate
+13.5
+−174.4 to 213.9
+timeout cost
+36.5
+22.6 to 52.0
+Break-even difference (pp):
+own timeout costs
+3.9
+1.9 to 6.1
+pooled timeout cost
+5.2
+3.3 to 7.3
+per completion†
+2.7
+1.3 to 4.2
+†Post hoc.
+specified) is a total-energy ratio of 0.950 and a timeout-rate
+difference of 1.5 points.
+Fig. 3 shows why the two summaries differ. Most paired
+differences lie in a narrow cluster below zero, which the
+HL estimate describes. The 49 blocks in which exactly one
+attempt timed out lie near ±3 kJ, about twenty times the
+typical difference, and they set the width of the interval of
+the mean. Timeouts account for 43% of all blocking energy
+and 51% of all asynchronous energy.
+D. Cost Decomposition and Break-Even
+The registered cost decomposition splits the mean differ-
+ence. With p the timeout rate, m the mean energy of attempts
+that did not time out and t the mean energy of a timeout,
+for asynchronous (A) and blocking (B) execution,
+¯EA −¯EB = (1 −pB)(mA −mB) + (pA −pB)(tA −mA)
++ pB (tA −tB).
+(1)
+The three terms are −166.9 J for the cost of attempts that
+did not time out, 13.5 J for the timeout rate and 36.5 J for the
+cost of a timeout (Table I). Attempts that did not time out
+cost 1034.8 J under blocking and 834.5 J under asynchronous
+execution, and a timeout cost 3935.9 J and 4154.8 J. The
+decomposition is an accounting identity: it conditions on the
+outcome, which the contract may itself influence.
+Holding the measured costs and blocking timeout rate
+fixed, mean-energy break-even occurs when the asyn-
+chronous timeout rate exceeds the blocking rate by 3.9
+−4000
+−2000
+0
+2000
+4000
+Only asynchronous timed out: 25
+Only blocking timed out: 24
+Both timed out: 17
+Neither timed out: 180
+(a)
+−1000
+−500
+0
+500
+1000
+Asynchronous − blocking energy (J)
+0
+20
+40
+60
+80
+Blocks
+both timed out
+HL −144.3 J (−174.4 to −112.5)
+(b)
+Fig. 3.
+Paired energy differences, asynchronous minus blocking, for the
+246 blocks of Study 3. (a) All differences, grouped by which attempt of
+the block timed out. (b) The range within ±1 kJ; the vertical line and band
+mark the HL estimate and its 95% interval.
+−6
+−4
+−2
+0
+2
+4
+6
+8
+Additional timeout rate under asynchronous execution
+(percentage points)
+0.6
+0.8
+1.0
+1.2
+2.7
+3.9
+per autonomous completion
+per attempt
+observed
+Energy ratio, asynchronous / blocking
+(a)
+1
+4
+8
+12
+1
+4
+26
+27
+28
+29
+Outside model calls (W)
+(b)
+Study 3 session
+Study 4 session
+from session 9
+Asynchronous
+Blocking
+Fig. 4.
+(a) Energy ratio, asynchronous over blocking, as a function of the
+additional timeout rate under asynchronous execution, with the measured
+costs held fixed (post hoc): per attempt and per autonomous completion,
+with pointwise 95% intervals. The ratios reach one at 3.9 and 2.7 percentage
+points. The bar shows the observed timeout-rate difference and its 95%
+interval. (b) Time-weighted mean input power outside model calls, per
+session and contract; the dashed line marks the step before session 9. Study 3
+uses the 492 attempts of the primary analysis (session 12: 8 attempts);
+Study 4 uses its 88 attempts at NFE 6.
+percentage points (1.9 to 6.1). With one pooled timeout cost
+for both contracts the figure is 5.2 (3.3 to 7.3). Both forms
+were registered. For the energy per autonomous completion
+the corresponding figure (post hoc) is 2.7 points (1.3 to 4.2),
+because a timeout also removes a completion (Fig. 4(a)). The
+interval of the observed difference includes all three break-
+even values.
+E. Sensitivity Analyses
+Table II lists the registered sensitivity analyses and three
+post hoc ones. The HL estimate stays between −141.9 and
+−149.3 J, with every interval excluding zero. Leaving out
+one session or one spatial stratum at a time, or splitting by
+which contract ran first, gives −134.5 to −152.2 J.
+The interval of the total-energy ratio excludes one when
+
+
+TABLE II
+STUDY 3: SENSITIVITY ANALYSES. HL IN J PER ATTEMPT;
+TOTAL-ENERGY RATIO IS ASYNCHRONOUS OVER BLOCKING.
+Analysis
+HL (95% interval)
+Ratio (95% interval)
+Primary, 44 holes
+−144.3 (−174.4, −112.5) 0.923 (0.815, 1.039)
+Resampling blocks
+−144.3 (−171.5, −115.6) 0.923 (0.821, 1.039)
+Resampling sessions
+−144.3 (−163.2, −124.0) 0.923 (0.867, 0.999)
+Stop at load onset
+−143.9 (−174.2, −111.6) 0.923 (0.810, 1.044)
+No detector exceptions
+−149.2 (−178.5, −119.7) 0.891 (0.781, 1.019)
+Timeouts cut at 60 s
+−143.0 (−172.6, −112.8) 0.878 (0.816, 0.938)
+Timeouts cut at 90 s
+−144.3 (−175.0, −113.7) 0.903 (0.817, 0.991)
+Post hoc
+S12 repeats useda
+−149.3 (−179.8, −120.4) 0.902 (0.796, 1.018)
+S12 excludedb
+−145.2 (−176.1, −113.0) 0.921 (0.810, 1.041)
+Session power offset out −141.9 (−171.2, −110.4) 0.923 (0.815, 1.040)
+aSession 12, 264 blocks. b242 blocks.
+the 12 sessions are resampled, although a bootstrap over so
+few units tends to give intervals that are too narrow, and
+when the energy counted for a timeout is cut at 60 s or 90 s.
+The latter rows keep the outcomes observed under the 120 s
+limit. A post hoc variant that also reclassifies every attempt
+running past 60 s or 90 s as a timeout gives similar ratios of
+0.887 (0.836 to 0.939) and 0.903 (0.818 to 0.991).
+V. ENERGY MODEL AND PLATFORM POWER
+Table III(a) is registered. The post hoc analyses that
+follow use a descriptive model to explain why asynchronous
+execution lowers the energy of a typical attempt but raises
+the cost of a timeout.
+A. First-Pass Attempts
+In 163 blocks both attempts completed on the first pass
+(Table III). There the asynchronous attempt used on average
+191.2 J less energy (less in 158 of the 163 blocks) and took
+7.00 s less time (less in 161). Of the 7.00 s, 6.25 s is time in
+the controller’s wait state: 6.74 s per attempt under blocking
+execution (0.43 s per request), against 0.49 s per attempt
+under asynchronous execution. The number of inference
+requests is similar, 15.6 and 14.9, and the time-weighted
+input power is higher under asynchronous execution, 34.6
+against 32.8 W, because similar requests fall in less time.
+B. Two-Term Model
+We describe the energy of attempt i in session s by
+Ei ≈as Ti + b Ni,
+(2)
+with Ti the duration and Ni the number of inference requests.
+The duration coefficient takes one value for sessions 1 to 8
+and one for sessions 9 to 12, for the reason given in
+Section V-D. A least-squares fit without intercept on the 326
+first-pass attempts of Table III(a) gives a = 25.75 W and
+27.29 W and b = 12.29 J per request, with an RMS residual
+of 8.1 J.
+The descriptive model uses the duration Ti and request
+count Ni observed after each attempt. The duration co-
+efficient is the power assigned to elapsed time, including
+the time inside model calls, and the request coefficient
+TABLE III
+ENERGY MODEL. (A) MEANS OVER THE 163 BLOCKS (326 ATTEMPTS)
+IN WHICH BOTH ATTEMPTS COMPLETED ON THE FIRST PASS. (B) THE
+TWO-TERM MODEL, FITTED ON THOSE 326 ATTEMPTS, CHECKED ON
+THE OTHER 166 ATTEMPTS; RESIDUALS ARE MEASURED MINUS
+PREDICTED.
+(a) Paired first-pass blocks
+Blocking
+Async.
+Difference
+Energy (J)
+945.0
+753.8
+−191.2
+Duration (s)
+28.8
+21.8
+−7.00
+of which wait (s)
+6.74
+0.49
+−6.25
+Inference requests
+15.58
+14.91
+−0.67
+Time-weighted power (W)
+32.81
+34.58
+1.77
+(b) Held-out attempts
+n
+Mean (J)
+Residual (J)
+Blocking, first-pass
+30
+1080
+3.1
+Blocking, recovery
+11
+2265
+5.1
+Blocking, timeout
+41
+3936
+4.9
+Asynchronous, first-pass
+28
+913
+0.3
+Asynchronous, recovery
+13
+1678
+6.9
+Asynchronous, timeout
+42
+4155
+13.1
+Also held out: one blocking safety stop (775 J, residual 13.9 J).
+is the additional energy per request. Within one contract,
+duration and request count are nearly proportional, so the
+two coefficients are separated mainly by the contrast between
+contracts.
+On the 166 held-out attempts the mean residual is 6.1 J and
+the RMS residual 26.3 J. By outcome class, the mean residual
+is at most 0.5% of the mean energy, including for recoveries
+and timeouts, which did not enter the fit (Table III(b)). Fitting
+without one session at a time and predicting all attempts of
+that session gives an RMS residual of 16.6 J. The session
+totals are within 0.5%, and within 1.3% for the eight attempts
+of session 12. With a single duration coefficient the RMS
+residual on the held-out attempts rises to 70.4 J.
+Under the model, the first-pass saving splits into 183.2 J
+from the shorter duration, of which 163.6 J (86% of the
+measured saving) corresponds to the removed wait, and 8.2 J
+from 0.67 fewer requests. Their sum, 191.4 J, is close to the
+measured 191.2 J.
+Timeouts show the contribution of additional requests. A
+timeout lasts 120 s under both contracts but contains 80.7
+requests under asynchronous execution against 63.6 under
+blocking. Under the model, the request term accounts for
+210 J of the 219 J by which an asynchronous timeout costs
+more, a difference that enters the third term of (1). Over
+all 492 attempts asynchronous execution ran for 12.4% less
+time and issued 10.7% more requests. The duration term is
+−37.1 kJ and the request term 8.0 kJ, against a measured
+difference of −28.8 kJ. The additional requests arise in
+timeouts. Attempts that did not time out issued fewer requests
+under asynchronous execution.
+C. Power During and Outside Model Calls
+Splitting each power trace at the start and end of every
+model call gives a mean power of 27.0 W (blocking) and
+27.2 W (asynchronous) outside model calls, and of 56.1 and
+56.7 W during them. A model call lasts 0.37 s (Fig. 1). The
+
+
+duration coefficients are about 0.9 W below the power out-
+side model calls, consistent with request-related energy that
+falls outside the model-call window and that the regression
+assigns to the request term.
+D. A Step in Platform Power
+From session 9 of Study 3 onward, and in all four sessions
+of Study 4, the platform drew about 1.5 W more in both states
+(Fig. 4(b) shows the power outside model calls). The session
+means outside model calls are 26.6 to 26.7 W in sessions 1
+to 8 and 28.1 to 28.5 W in sessions 9 to 12. During model
+calls they are 55.9 to 56.1 W and 57.5 to 58.3 W, while the
+median duration of a model call changed by less than 1 ms.
+Between sessions 8 and 9, which were 20 h apart, the system
+logs show no reboot, suspend or change of USB devices,
+display or power mode; the only recorded change is a remote-
+desktop application opened six minutes before session 9. The
+cause of the step is unknown.
+A power offset common to both attempts of a block
+does not cancel in their energy difference when the attempts
+differ in duration. We therefore removed the session offset,
+E∗
+i = Ei −(cs −cref) Ti, with cs the session’s power outside
+model calls and cref = 26.64 W its value in sessions 1 to 8.
+The HL difference becomes −141.9 J (−171.2 to −110.4)
+and the total-energy ratio 0.923 (0.815 to 1.040). Within a
+session this power also rose by 0.8 to 1.0 W. Removing a
+linear trend per session as well gives −142.0 J (−171.7 to
+−110.6). Estimated separately, the HL difference is −144.9 J
+in sessions 1 to 8 and −141.8 J in sessions 9 to 12. The paired
+effect is therefore similar before and after the step.
+VI. ESTIMATION STUDY ON THE NUMBER OF FLOW
+STEPS (STUDY 4)
+Study 4 crossed the contract with NFE 3 and NFE 6 in 44
+blocks of four attempts and was registered as an estimation
+study without a decision rule (Table IV). The HL contract-
+effect estimates are negative at both levels (−95.3 J at NFE 3
+and −113.8 J at NFE 6), with 95% intervals including zero at
+this sample size, and the interaction is unresolved (−11.4 J).
+Under blocking execution, the HL difference of NFE 6 over
+NFE 3 is 47.9 J (15.6 to 96.6), yet the mean energies are
+nearly equal, with one timeout fewer at NFE 6 (5 against
+6). Total-energy ratios remain near one with wide intervals,
+reflecting slightly more timeouts and one operator stop at
+each NFE level under asynchronous execution.
+Checked post hoc, the model of (2) transfers to this study.
+With the coefficients of sessions 9 to 12 of Study 3, the 88
+attempts at NFE 6 are predicted with a mean residual of 1.5 J,
+0.1% of their mean energy, and an RMS residual of 15.4 J.
+The same coefficients overpredict the attempts at NFE 3
+by 2.2%. Refitted within Study 4, the duration coefficient
+is 27.4 W and the request coefficient is 10.9 J at NFE 3
+and 12.1 J at NFE 6 (RMS residual 17 J), while the wait
+per request under blocking execution is 0.38 s and 0.43 s:
+three more flow steps add about 1.2 J and 49 ms per request,
+much less than the wait removed by asynchronous execution.
+Asynchronous execution never waited after its first chunk,
+TABLE IV
+STUDY 4 (44 BLOCKS, ESTIMATION ONLY). CONTRASTS WITH 95%
+INTERVALS; TOTAL-ENERGY RATIOS ARE ASYNCHRONOUS OVER
+BLOCKING, OR NFE 6 OVER NFE 3; THE INTERACTION RATIO IS THE
+RATIO OF THE TWO CONTRACT RATIOS.
+Condition
+Compl.
+Timeouts
+Other
+Median (s)
+Mean (J)
+Blocking, NFE 3
+38
+6
+0
+25.3
+1302.6
+Blocking, NFE 6
+39
+5
+0
+25.9
+1301.2
+Async., NFE 3
+36
+7
+1
+21.1
+1338.1
+Async., NFE 6
+36
+7
+1
+20.9
+1322.9
+Contrast
+HL (J)
+Total-energy ratio
+Contract at NFE 3
+−95.3 (−152.5, 2.2)
+1.027 (0.743, 1.407)
+Contract at NFE 6
+−113.8 (−167.3, 9.0)
+1.017 (0.715, 1.418)
+NFE 6 vs 3, blocking
+47.9 (15.6, 96.6)
+0.999 (0.741, 1.351)
+NFE 6 vs 3, async.
+34.6 (−14.6, 73.8)
+0.989 (0.702, 1.374)
+Interaction
+−11.4 (−86.3, 84.6)
+0.990 (0.605, 1.602)
+with minimum adoption margins of 132 ms at NFE 3 and
+76 ms at NFE 6.
+VII. DISCUSSION AND CONCLUSION
+Typical and aggregate energy. The descriptive model as-
+signs most of the first-pass saving to time: the platform
+draws about 27 W even outside model calls, blocking exe-
+cution waits 0.43 s per request, and asynchronous execution
+removes that time, while the energy tied to inference requests
+hardly changes. Under this model, the saving scales with
+the power drawn outside model calls and with the wait
+per request. Faster or compiled inference would shorten the
+blocking wait and reduce both the per-attempt saving and
+the break-even timeout margin.
+The saving also depends on the energy boundary. Over
+active attempts, energy and duration fell by 20% and 24%
+on paired first-pass blocks and by 7.7% and 12.4% overall.
+If the platform instead stays powered until the next task at a
+fixed arrival rate, the duration term in (2) largely drops out
+and the request term remains, adding about 33 J per attempt
+under asynchronous execution. Jung et al. [10], who measure
+the GPU and CPU rails, likewise report energy rising with
+overlap. The arm servos lie outside the measured boundary.
+On paired first-pass blocks, compute and arm together would
+use more energy under asynchronous execution only if the
+mean servo power under asynchronous execution exceeded
+8.8 W plus 1.32 times that under blocking execution.
+Mean energy depends on timeouts. A timeout cost 3.8
+times as much as an attempt that did not time out under
+blocking execution and 5.0 times as much under asyn-
+chronous execution, and one attempt in six timed out. In
+Study 3 the timeout rates were almost equal, but the inter-
+val of their difference (−5.3 to 6.4 points) includes both
+break-even values, 3.9 points per attempt and 2.7 points
+per completion. The timeout rate was 17%, against 10%
+in Study 2, and half of the timeouts occurred at eight
+neighboring positions, so the share of energy in timeouts
+and the mean result depend on where the cube is placed.
+Implications. First, energy comparisons of execution or
+inference settings should count failed attempts and report
+
+
+the timeout rate and cost next to the mean; a comparison on
+completed attempts alone would have overstated the saving
+here. Second, the time limit is part of the result. The limit
+of 120 s is four to five times the median duration, and with
+timeouts counted for 60 s instead, the interval of the total-
+energy ratio excludes one (Table II).
+Scope. The measurements cover the tested task, robot,
+compute platform, checkpoint, uncompiled inference stack
+and chunk schedule (k = 30, d = 10), using a fixed-grid
+asynchronous contract without conditioning on committed
+actions. Because this contract already waits only for its
+first chunk, contracts that condition on committed actions
+or future states [4], [5], [7] cannot remove further wait.
+Under (2) their energy would differ through the cost per
+request and the timeout rate, which need to be measured
+under the same energy boundary and time limit. The input
+monitor was checked at steady loads up to 62 W; its response
+to peaks above 90 W and to the pulsed load of a running
+policy was not evaluated. A common multiplicative gain
+error would leave the energy ratios unchanged, and an offset
+of 1 W would change the first-pass difference by 7 J, because
+the contracts differ in duration.
+Conclusion. In a preregistered real-robot study at a fixed
+control period, fixed-grid asynchronous execution lowered
+the compute-platform energy of a typical pick-and-place
+attempt by 144 J. In paired first-pass blocks, a descriptive
+model assigns most of the saving to the removed wait.
+A saving in mean energy was not established: timeouts
+accounted for about half of all energy, and the interval of
+the timeout-rate difference includes the break-even value of
+3.9 percentage points. Energy comparisons of VLA execution
+should count failed attempts and report the timeout rate and
+cost.
+ACKNOWLEDGMENT
+Generative AI was used in this work: Codex (OpenAI) for
+the experiment, test and analysis code; Claude (Anthropic)
+for drafting and editing the text of all sections and for the
+figure scripts; ChatGPT (OpenAI) and Gemini (Google) for
+reviewing drafts; and GPT-6.2 Sol (OpenAI) for the initial
+outcome labels (Section III-E). The authors checked all code,
+analyses and text and are responsible for the content.
+REFERENCES
+[1] K. Black et al., “π0: A vision-language-action flow model for general
+robot control,” in Proc. Robot.: Sci. Syst. (RSS), Los Angeles, CA,
+USA, 2025.
+[2] K. Black et al., “π0.5: A vision-language-action model with open-
+world generalization,” in Proc. 9th Conf. Robot Learn. (CoRL), ser.
+Proc. Mach. Learn. Res., vol. 305, 2025, pp. 17–40.
+[3] M. Shukor et al., “SmolVLA: A vision-language-action model for
+affordable and efficient robotics,” arXiv:2506.01844, 2025.
+[4] K. Black, M. Y. Galliker, and S. Levine, “Real-time execution of action
+chunking flow policies,” in Adv. Neural Inf. Process. Syst. (NeurIPS),
+vol. 38, 2025.
+[5] J. Tang et al., “VLASH: Real-time VLAs via future-state-aware
+asynchronous inference,” arXiv:2512.01031, 2025.
+[6] Y. Liu, J. I. Hamid, A. Xie, Y. Lee, M. Du, and C. Finn, “Bidirectional
+decoding: Improving action chunking via guided test-time sampling,”
+in Proc. Int. Conf. Learn. Represent. (ICLR), 2025.
+[7] Z. Yang et al., “EagleVLA: Towards onboard real-time robot con-
+trol via foresight-aligned asynchronous inference,” arXiv:2607.12659,
+2026.
+[8] M. Vishwanathan, S. Subramanian, and A. Raghunathan, “Character-
+izing VLA models: Identifying the action generation bottleneck for
+edge AI architectures,” arXiv:2603.02271, 2026.
+[9] K. Zhou, Q. Chen, D. Peng, Z. Li, X. Li, and J. Gu, “Characterizing
+vision-language-action models across XPUs: Constraints and acceler-
+ation for on-robot deployment,” in Proc. 43rd Int. Conf. Mach. Learn.
+(ICML), ser. Proc. Mach. Learn. Res., vol. 306, 2026, pp. 164773–
+164786.
+[10] S. Jung, S. Moon, J. Jeong, J. Lee, and J. Huh, “Beyond LLM serving:
+Characterizing vision-language-action workloads for embodied AI sys-
+tem design,” in Proc. 32nd ACM Int. Conf. Archit. Support Program.
+Lang. Oper. Syst. (ASPLOS), 2027, to be published. arXiv:2610.05062.
+[11] Z. Li, H. Yang, Z. Chen, Y. Chen, Y. Lin, and C. Li, “From inference
+efficiency to embodied efficiency: Revisiting efficiency metrics for
+vision-language-action models,” arXiv:2603.19131, 2026.
+[12] Q. Zou, B. Gao, W. Zhao, W.-F. Wong, B. He, and T. Mitra, “Act-
+Tune: Action-aware precision and GPU operating-point adaptation for
+energy-efficient vision-language-action inference,” arXiv:2610.08444,
+2026.
+[13] K. Agrawal, M. A. Rahman, R. A. Yeh, and Z. Kingston, “SkipVLA:
+Skipping VLA steps with classical planning for fast robot manipula-
+tion,” arXiv:2609.20648, 2026.
+[14] D. Cao et al., “VLA-ULAP: Interleaving cloud VLA calls with ultra-
+lightweight local action prediction at the edge,” arXiv:2609.18663,
+2026.
+[15] S. Maheshwari, S. H. Sheshadri, L. S. Karumbunathan, and A. Pathak,
+“Introducing NVIDIA Jetson Thor, the ultimate platform for physical
+AI,” NVIDIA Developer Blog, Aug. 2025. [Online]. Available:
+https://developer.nvidia.com/blog/introducing-
+nvidia-jetson-thor-the-ultimate-platform-for-
+physical-ai/
+[16] R. Knight et al., “Standard open SO-100 & SO-101 arms,” GitHub
+repository. Accessed: Dec. 6, 2026. [Online]. Available: https://
+github.com/TheRobotStudio/SO-ARM100
+[17] B. A. Nosek, C. R. Ebersole, A. C. DeHaven, and D. T. Mellor,
+“The preregistration revolution,” Proc. Natl. Acad. Sci. USA, vol. 115,
+no. 11, pp. 2600–2606, 2018.
+[18] Y. Lipman, R. T. Q. Chen, H. Ben-Hamu, M. Nickel, and M. Le,
+“Flow matching for generative modeling,” in Proc. Int. Conf. Learn.
+Represent. (ICLR), 2023.
+[19] NVIDIA,
+“Jetson
+Thor
+product
+family,”
+in
+Jetson
+Linux
+Developer Guide, release 38.4, Platform Power and Performance.
+[Online].
+Available:
+https://docs.nvidia.com/
+jetson/archives/r38.4/DeveloperGuide/SD/
+PlatformPowerAndPerformance/JetsonThor.html
+[20] R. Cadene et al., “LeRobot: An open-source library for end-to-end
+robot learning,” arXiv:2602.22818, 2026.
+[21] J. L. Hodges, Jr. and E. L. Lehmann, “Estimates of location based on
+rank tests,” Ann. Math. Statist., vol. 34, no. 2, pp. 598–611, 1963.
+[22] E. J. Williams, “Experimental designs balanced for the estimation of
+residual effects of treatments,” Aust. J. Sci. Res. A, vol. 2, no. 2, pp.
+149–168, 1949.
