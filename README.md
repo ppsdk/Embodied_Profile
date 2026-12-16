@@ -4,7 +4,7 @@
 
 | 入口 | 内容 |
 | --- | --- |
-| [本地框架选型与研究计划](docs/research-plan.md) | hiAgent、TurboRUA、PEAR 的分工，长历史、推理解码和动作执行的协同优化 |
+| [本地框架选型与研究计划](docs/research-plan.md) | Direct Action 主线、反馈感知状态驻留、真机安全边界和分阶段实施方案 |
 | [Linux 单机运行说明](docs/cloud-run.md) | 在一台云服务器上自托管模型、运行仿真与首组对照 |
 | [研究文献](literature-local/README.md) | TurboRUA 原文、框架源码与相邻工作 |
 | [历史归档](archive/vla/README.md) | 原 VLA 主稿、双语阅读页、原型和 45 篇文献 |
