@@ -1,6 +1,6 @@
 # RUA 推理加速文献
 
-检索日期 2026-12-16（北京时间）。围绕 hiAgent + 冻结的 TurboRUA 4B RL checkpoint，关注多轮视觉历史的缓存、单流解码，以及从观测就绪到动作可执行的关键路径。[PDF 来源与校验值](manifest.json)
+检索日期 2026-12-17（北京时间）。围绕 hiAgent + 多 RUA Direct Action 适配，关注多轮视觉历史的缓存、单流解码，以及从观测就绪到动作可执行的关键路径。TurboRUA 4B RL 是首个实现锚点，PEAR 和其他 RUA 用于迁移验证。[PDF 来源与校验值](manifest.json)
 
 文献结论已经落实为可执行的 [Direct Action 文献与 Benchmark 协议](../docs/benchmark-protocol.md)。主实验只比较不改变模型和动作语义的运行时方法。TurboRUA 官方评估 README 已核对其 400 回合 LIBERO 子集、2,000 回合完整 LIBERO、500 回合 LIBERO-Long、280 回合 LIBERO-Plus 和 259 回合 LIBERO-Para object-reference 配置。Lento、SpecRUA、Fast-RUA、PyRUA 和 FlashRUA 改变了接口、训练或动作组织方式，当前作为机制参照和后续迁移对照，不与纯运行时方法直接排名。
 

@@ -1,6 +1,6 @@
 # Linux 单机运行本地 RUA
 
-一台 Linux 云服务器承载整个仿真闭环。评估进程运行 hiAgent、TurboRUA 控制器和 CPU 软件渲染的 LIBERO，通过 `127.0.0.1` 调用同一主机上的 vLLM GPU 服务。OpenAI 兼容格式是两个本机进程的通信协议。安装与下载权重可联网，实验时所有模型推理都在本机完成。
+一台 Linux 云服务器承载整个仿真闭环。评估进程运行 hiAgent、RUA 适配器和 CPU 软件渲染的 LIBERO，通过 `127.0.0.1` 调用同一主机上的 vLLM GPU 服务。当前入口首先接入 TurboRUA，后续通过独立适配器接入 PEAR 和其他 RUA。OpenAI 兼容格式是两个本机进程的通信协议。安装与下载权重可联网，实验时所有模型推理都在本机完成。
 
 ## 安装评估环境
 
@@ -19,7 +19,7 @@ bash "$WORK_DIR/src/TurboRUA/scripts/install.sh" libero
 
 ## 启动模型服务
 
-在 vLLM 环境中启动冻结的 TurboRUA RL 权重。首轮连通性检查用 32,768 token 上下文、单序列和 4,096 个输出 token。长回合正式测量前按实际 prompt、生成预算及 GPU 显存调整上下文上限，并对照记录设置。
+在 vLLM 环境中启动冻结的 TurboRUA RL 权重。首轮连通性检查用 32,768 token 上下文、单序列和 4,096 个输出 token。长回合正式测量前按实际 prompt、生成预算及 GPU 显存调整上下文上限，并对照记录设置。替换为其他 RUA 时，只替换模型服务和对应 RUA 适配器，调度策略与 trace 字段保持一致。
 
 ```bash
 vllm serve 336labs/Qwen3.5-4B-TurboRUA-RL \

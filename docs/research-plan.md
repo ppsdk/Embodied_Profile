@@ -1,10 +1,10 @@
 # 本地 RUA 推理运行时与闭环时延
 
-2026-12-16 · 研究候选。基于 hiAgent 和冻结权重的 TurboRUA，研究单机器人、单机单 GPU 上的闭环推理。以 Direct Action 为首个负载，用 Tool Call 和 Code 检验迁移。以下机制与收益待实测。
+2026-12-17 · 研究候选。基于 hiAgent 和多个 Direct Action RUA，研究单机器人、本地 GPU 上的闭环推理。TurboRUA 作为首个实现锚点，PEAR 和其他 RUA 作为适配对象。Tool Call 和 Code 保留为后续接口扩展。以下机制与收益待实测。
 
 ## 当前收敛结论
 
-本项目的主工作负载确定为 **Direct Action RUA**。Tool Call 和 Code 保留为后续迁移验证，不承担第一阶段的核心系统实现。真机控制时限从方案设计开始纳入，LIBERO 用于可重复的机制验证，硬件在环和真实机器人用于验证时延、抖动、动作新鲜度与安全边界。
+本项目的主工作负载确定为 **多个 Direct Action RUA**，研究目标是构建可复用的 RUA 推理运行时和适配器接口，而不是比较模型本身。TurboRUA 用于完成首个端到端实现，PEAR 和其他 RUA 通过独立适配器接入，用于验证运行时规则的迁移。Tool Call 和 Code 作为后续接口扩展，不承担第一阶段的核心系统实现。真机控制时限从方案设计开始纳入，LIBERO 用于可重复的机制验证，硬件在环和真实机器人用于验证时延、抖动、动作新鲜度与安全边界。
 
 ### 研究问题
 
@@ -24,7 +24,7 @@
 
 1. **问题刻画**。定义 Direct Action RUA 中从观测时间戳到有效动作提交的端到端关键路径，并区分模型计算、状态搬运、控制执行和传感器等待。
 2. **运行时机制**。实现反馈时间感知的状态驻留和推理调度，状态有效性、显存余量、动作新鲜度和 GPU 争用共同参与决策。
-3. **可迁移规则**。调度器只读取运行时事件、状态依赖和设备校准数据，不读取特定任务的未来状态，不修改模型的动作分布。
+3. **可迁移规则**。调度器只读取运行时事件、状态依赖和设备校准数据，不读取特定任务的未来状态，不修改模型的动作分布。不同模型通过独立适配器提供 token、视觉输入、KV 布局、恢复和动作解析能力。
 4. **真机验证**。在真实控制周期下验证动作抖动、过期动作、抢占、超时和安全降级，避免只用仿真墙钟证明收益。
 
 ### 研究边界
@@ -42,7 +42,19 @@
 - 调度器只能在单一模型、单一 GPU 或人为注入的冲突下有效。
 - 真机中出现过期动作、错序动作或安全停机增加，说明调度器破坏了控制边界。
 
-若出现上述结果，项目应收敛为受控条件下的 Direct Action 流水线，或转向历史布局与请求准备优化，不继续保留过强的跨模型运行时声明。
+若出现上述结果，项目应收敛为受控条件下的 Direct Action 流水线，或转向历史布局与请求准备优化，并按实际适配范围收窄跨 RUA 声明。
+
+### 多 RUA Direct Action 的范围
+
+Direct Action 是研究主体，多个 RUA 用于验证统一运行时和适配器接口的可复用性。研究不要求各 RUA 共享模型结构、tokenizer 或 KV 格式。运行时分为统一调度层、RUA 适配层和控制层。
+
+| 层次 | 统一内容 | 模型相关内容 |
+| --- | --- | --- |
+| 调度层 | 反馈期限、状态依赖、KV 驻留、块大小、GPU 争用、取消、动作新鲜度 | 无 |
+| RUA 适配层 | 事件、资源统计、状态句柄和动作就绪接口 | tokenizer、视觉输入、KV 形状与布局、prefix 恢复、logits 校验、动作解析 |
+| 控制层 | 观测版本、动作版本、失效时间、安全监督和控制周期 | 具体动作 schema 与控制器参数 |
+
+首个 RUA 适配器为 TurboRUA，第二个优先选择 PEAR。后续可接入其他 Direct Action RUA，或把 Fast-RUA、PyRUA 等作为非 Direct Action 扩展，用于检验适配器边界。不同 RUA 不共享未经验证的 KV 状态，实验比较冻结调度器在各自适配器上的行为。适配多个 RUA 的需求来自运行时复用和公平比较，而不是要求所有 RUA 同时进入第一阶段。
 
 ## Direct Action 运行时架构
 
@@ -170,9 +182,9 @@ controller.accept(safe_action)
 
 桥接层不把机器人驱动细节放入模型 agent。模型只获得经过版本化的观测和动作 schema。控制器负责执行、限幅、急停和状态回报。先使用低速、软限位和人工接管，再逐步增加动作速度和任务难度。
 
-### 阶段五：跨模型与跨接口迁移
+### 阶段五：多 RUA 适配与接口扩展
 
-冻结调度器规则和设备校准表，先迁移到第二个 Direct Action 模型或第二种 GPU。迁移时只允许修改模型适配器和设备参数。迁移成功后，再在 hiAgent 中实现最小 Tool Call 与 Code 循环，保持相同感知工具、控制原语、反馈内容和任务预算。
+冻结调度器规则，先迁移到 PEAR，再按适配成本加入其他 Direct Action RUA 或第二种 GPU。迁移时只允许修改 RUA 适配器和设备参数，记录是否需要重新校准阈值。迁移成功后，再在 hiAgent 中实现最小 Tool Call 与 Code 适配器，保持相同感知工具、控制原语、反馈内容和任务预算。接口扩展用于检验抽象边界，不改变 Direct Action 主结果。
 
 ## 实验协议与判定
 
@@ -272,7 +284,7 @@ controller.accept(safe_action)
 
 预期现象是，反馈较晚时提前计算能减少等待，早到时粗块可能增加检查 P95，细块或按需执行占优。若始终提前同样快，保留简单方案。若打乱反馈预测也同样快，撤回反馈时机带来收益的解释。若只有人为注入的冲突能产生切换，报告硬件敏感性，限制对自然任务的外推。
 
-**最后测迁移。** 冻结调度逻辑和阈值，轮流留出一种接口，测试时只允许读取运行时事件与设备标定表。分别与各接口在验证集选出的最佳固定配置、只看接口标签的策略、按真实未来信息离线选择的上界比较。PEAR 检验同类模型迁移，其他 GPU 检验设备迁移，两项独立报告。没有同卡感知的 Direct Action 可以验证调度器是否自动退化为低开销路径。
+**最后测迁移。** 冻结调度逻辑，轮流留出一种 RUA，测试时只允许读取运行时事件与设备标定表，并由 RUA 适配器提供协议和状态接口。分别与各 RUA 在验证集选出的最佳固定配置、只看 RUA 标签的策略、按真实未来信息离线选择的上界比较。PEAR 检验第二个 Direct Action RUA 的适配，其他 Direct Action RUA 或其他 GPU 检验更大范围的迁移。没有同卡感知的 Direct Action RUA 可以验证调度器是否自动退化为低开销路径。
 
 闭环以配对任务和初态评估成功率、全回合耗时、每成功任务总耗时、首次有效运动等待、检查就绪到消费的 P95 和失败恢复。使用同一时钟推进的仿真扰动测从抓取偏移到首次正确响应的时间，记录未纠正比例。若仿真在推理时暂停，结果仅反映软件时延。按回合聚类估计不确定性，分别报告原生反馈和受控回放。
 
@@ -301,7 +313,7 @@ controller.accept(safe_action)
 | 回合管理 | [hiAgent 自定义 agent](https://github.com/humanoidintelligence/hiAgent/blob/fea9c93a127b349507914510aaf22d97a2da521d/docs/custom-agent.md) 调用 [TurboRUAEpisode](../rua_runtime/agent.py)，由 [ApiBackend](https://github.com/humanoidintelligence/hiAgent/blob/fea9c93a127b349507914510aaf22d97a2da521d/src/hiagent/backends/model/api.py) 访问本机 vLLM | 统一记录请求、动作就绪时间、预算和失败原因。模型协议由适配器管理。 |
 | 主负载 | [TurboRUA 4B RL](https://github.com/Littleor/TurboRUA/blob/ad52e0e4eb92aebdc8c2e28c71e3942529e300df/README.md)，双 RGB、本体状态和多轮历史输入，输出带围栏的 JSON 动作。用 [官方评估](https://github.com/Littleor/TurboRUA/blob/ad52e0e4eb92aebdc8c2e28c71e3942529e300df/examples/eval/README.md) 核对完整历史和窗口设置 | 在同一模型和动作协议下研究视觉历史改写、缓存命中及长推理解码。 |
 | 引擎与控制 | 本机 vLLM 承载 GPU 模型，项目 [LIBERO 入口](../rua_runtime/libero.py) 使用 TurboRUA 控制器和 CPU 仿真 | 同机请求仍包含图像序列化、HTTP、排队和解析。用服务端 trace 单独测引擎时间。GPU 状态复用和分块调度要在引擎侧实现。 |
-| 直接动作迁移 | [PEAR 27B](https://github.com/mit-han-lab/pear/blob/ee0deca897028af5979226733fbb47ee6135cf7b/README.md)，用独立的模板、采样及上下文配置对照原生路径，优先复用同一仿真桥接 | 检验同类动作协议下的跨模型迁移。先测完整历史和原生缓存。如果给 PEAR 加 TurboRUA 窗口，单列为策略移植。显存与量化取决于[部署配置](https://github.com/mit-han-lab/pear/blob/ee0deca897028af5979226733fbb47ee6135cf7b/examples/models/qwen3_8_27b_pear/deploy/README.md)。 |
+| 直接动作迁移 | [PEAR 27B](https://github.com/mit-han-lab/pear/blob/ee0deca897028af5979226733fbb47ee6135cf7b/README.md)，用独立的模板、采样及上下文配置对照原生路径，优先复用同一仿真桥接 | 检验同类动作协议下的跨 RUA 适配。先测完整历史和原生缓存。如果给 PEAR 加 TurboRUA 窗口，单列为策略移植。显存与量化取决于[部署配置](https://github.com/mit-han-lab/pear/blob/ee0deca897028af5979226733fbb47ee6135cf7b/examples/models/qwen3_8_27b_pear/deploy/README.md)。 |
 | 可选异构负载 | [Fast-RUA](https://github.com/roboterax/Fast-RUA/blob/51f1db0f397e14f58b8ea71bb647a7cfe8ed28bd/README.md) 的本地模型与本地感知工具，或 [PyRUA-Lean Coder 4B](https://github.com/humanoidintelligence/hiLLM/blob/428ad7fd3214a5a6d1b36a64cc1d96604a357843/src/hillm/configs/pyrua-lean-coder-4b.yaml) 加本地原语 | 需要研究代码执行、视觉工具与模型共用 GPU 时再接入。按各自原生路径测优化前后变化，单独报告工具耗时。 |
 
 **版本核对（2026-12-16）。** 比较 TurboRUA `ad52e0e` 与 PEAR `ee0deca`，两者的 [JSON 协议](https://github.com/mit-han-lab/pear/blob/ee0deca897028af5979226733fbb47ee6135cf7b/pear/agent_loop/protocol.py)、系统提示模板和 [LIBERO 控制器](https://github.com/mit-han-lab/pear/blob/ee0deca897028af5979226733fbb47ee6135cf7b/pear/envs/libero/controller.py) 三份源文件逐一比较，SHA-256 均相同。模型的 tokenizer 和聊天模板仍需单独核对。[TurboRUA 环境](https://github.com/Littleor/TurboRUA/blob/ad52e0e4eb92aebdc8c2e28c71e3942529e300df/turborua/envs/libero/env.py) 可续用场景，[PEAR 环境](https://github.com/mit-han-lab/pear/blob/ee0deca897028af5979226733fbb47ee6135cf7b/pear/envs/libero/env.py) 会重放历史动作。比较整回合耗时前先统一模拟器行为并确认观测一致。两者共享接口的程度较高，迁移结果主要支持同一类直接动作 RUA。
@@ -326,9 +338,9 @@ controller.accept(safe_action)
 2. 用冻结的观测和动作历史回放比较完整历史与窗口策略。将缓存开关和窗口开关交叉，采集配对输入 token、命中 token、服务端 prefill／decode、动作就绪 P50／P95。使用代表同样历史长度的短和长回合，以便看见 20 个完成轮次前后的变化。窗口是 TurboRUA 自带基线。
 3. 再在相同任务和初始化种子上做闭环对照，固定模型、服务端版本、控制器、采样和预算。交错顺序并控制跨回合缓存。查清失败回合和被截断的输出，再汇总任务成功率与耗时。
 
-## 主线在 TurboRUA 上的落点
+## 主线在多 RUA Direct Action 上的落点
 
-本节是待验证方案。hiAgent 负责调度回合、记录请求和关联服务端计时。TurboRUA 定义观测、历史保留规则、JSON 动作和控制器。项目的运行时负责确定下一轮哪些计算已经具备全部输入、如何准备 GPU 状态、何时让新观测接管 GPU。第一版按云端单 GPU、单机器人设计。
+本节是待验证方案。hiAgent 负责调度回合、记录请求和关联服务端计时。每个 RUA 通过适配器定义观测、历史保留规则、动作协议、状态句柄和控制器连接。项目的统一运行时负责确定下一轮哪些计算已经具备全部输入、如何准备 GPU 状态、何时让新观测接管 GPU。第一版按云端单 GPU、单机器人设计，先完成 TurboRUA 适配，再完成 PEAR 适配。
 
 ### 从第 20 个动作看依赖
 
@@ -347,4 +359,4 @@ controller.accept(safe_action)
 
 若上界可观，再以相同窗口、相同请求比较原生串行、同样分块但等新观测后再启动、总是提前和按开销选择。若延后启动仍有同样收益，优先检查缓存与请求准备。若始终提前稳定胜出，则收窄为流水实现。若大部分长尾源于推理解码，转向按推理段与 JSON 段统计接受长度和验证开销，比较原生解码与兼容的投机解码。主指标同时看动作就绪 P95、相邻动作派发间隔、全回合耗时、失败率与任务成功率。
 
-Lento 重新组织历史，CanonKV 论文还讨论了在智能体侧分批改写历史。本候选固定模型可见历史，研究历史重建何时能提前、是否值得提前。先在留出任务和另一种 GPU 上验证决策规则，再用第二种直接生成动作的 RUA 验证跨模型迁移。[文献证据与核读范围](../literature-local/README.md) · [云端部署](cloud-run.md)
+Lento 重新组织历史，CanonKV 论文还讨论了在智能体侧分批改写历史。本候选固定 RUA 可见历史，研究历史重建何时能提前、是否值得提前。先在留出任务和另一种 GPU 上验证决策规则，再用第二种直接生成动作的 RUA 验证跨 RUA 适配。[文献证据与核读范围](../literature-local/README.md) · [云端部署](cloud-run.md)
