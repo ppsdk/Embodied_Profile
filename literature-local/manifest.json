@@ -208,5 +208,25 @@
     "source_url": "https://arxiv.org/abs/2601.12967v3",
     "pdf_url": "https://arxiv.org/pdf/2601.12967v3",
     "source_version": "arXiv 2601.12967v3"
+  },
+  {
+    "file": "pear-go.pdf",
+    "title": "PEAR-Go: Learning to Use Robots Efficiently",
+    "pages": 19,
+    "bytes": 3374268,
+    "sha256": "b9911c1a7b690f8e95be120a15f6294225c38bc1ae8516c49bba105d956dd277",
+    "source_url": "https://arxiv.org/abs/2612.29072v1",
+    "pdf_url": "https://arxiv.org/pdf/2612.29072v1",
+    "source_version": "arXiv 2612.29072v1"
+  },
+  {
+    "file": "spar.pdf",
+    "title": "Scaling Native Robot Use in Foundation Models from Pre-Training to Real-Time Deployment",
+    "pages": 39,
+    "bytes": 7674237,
+    "sha256": "5da58091ea65e4caf16bf34942f27f19d3fd350e350df76dcb86ae8ffb8975ab",
+    "source_url": "https://arxiv.org/abs/2612.22941v2",
+    "pdf_url": "https://arxiv.org/pdf/2612.22941v2",
+    "source_version": "arXiv 2612.22941v2"
   }
 ]
