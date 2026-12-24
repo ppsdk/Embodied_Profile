@@ -2,12 +2,12 @@
 
 2026-12-24 · 以现有 LIBERO400 的双相机图像和本体状态为固定输入。在完整历史组每个任务族首轮生成有效动作的回合中，按输出 token 数和回合名排序，取下中位、最长和次长各一条。12 条输入用于同一模型内的成对比较，选样偏向 TurboRUA 的历史长输出。PEAR 使用自身聊天模板与分词器，单独统计实际生成长度。长输出统计阈值为 4,096 个输出 token。
 
-| 参数 | 原生 | 投机 |
-| --- | --- | --- |
-| 生成 | 贪心 | n-gram 匹配 3–8 个 token，提议 4 个 token，目标模型验证 |
-| 上下文上限 / 输出上限 | 32,768 / 16,384 | 同左 |
-| 缓存与并发 | 关闭跨请求前缀缓存，单并发，预热 32 token | 同左 |
-| 对照检查 | 消息、实际 prompt token、输出 token 和解析动作的摘要 | 逐请求配对 |
+| 参数 | 原生 | n-gram | DFlash2 |
+| --- | --- | --- | --- |
+| 生成 | 贪心 | prompt lookup 匹配 3–8 个 token，提议 4 个 token，目标模型验证 | DFlash2 草稿，提议 7 个 token，目标模型验证 |
+| 上下文上限 / 输出上限 | 32,768 / 16,384 | 同左 | 同左 |
+| 缓存与并发 | 关闭跨请求前缀缓存，单并发，预热 32 token | 同左 | 同左 |
+| 对照检查 | 消息、实际 prompt token、输出 token 和解析动作的摘要 | 逐请求配对 | 逐请求配对 |
 
 吞吐为所有请求生成 token 数减去每条请求的首 token，再除以服务端累计解码秒数。请求墙钟包含本地 HTTP 调用。NVML 按约 100 ms 对作业分配的卡采样，利用率按样本加权，峰值显存包含引擎预分配。输出 token 一致的子集用于同输出比较。任务成败由后续仿真闭环测量。
 
@@ -29,12 +29,20 @@ turbo=$(sbatch --parsable --kill-on-invalid-dep=yes --dependency="afterok:$panel
 pear=$(sbatch --parsable --kill-on-invalid-dep=yes --dependency="afterok:$weights:$turbo" --chdir="$run" "$run/scripts/decode.sbatch" pear)
 ```
 
-两组作业退出后，在已激活的 Conda 环境中汇总。每个 `--pair` 依次指定原生和投机作业根目录。出现中断时，可在 `decode.sbatch` 参数的模型名后追加 `native` 或 `ngram` 以单独恢复对应策略。
+两组作业退出后，在已激活的 Conda 环境中汇总。每个 `--pair` 依次指定原生和候选作业根目录。出现中断时，可在 `decode.sbatch` 参数的模型名后追加 `native`、`ngram` 或 `dflash` 以单独恢复对应策略。
 
 ```bash
 python scripts/summarize-decode.py --pair "$run/turbo-$turbo" "$run/turbo-$turbo" \
   --pair "$run/pear-$pear" "$run/pear-$pear" --out results
 cp "$run/panel/reasoning.csv" results/
+```
+
+DFlash2 汇总时将候选模式改为 `dflash`，并把包含 native 和 DFlash2 两个子目录的作业根目录作为一组 `--pair` 输入。下面假设 `dflash` 保存该作业的 Slurm ID。
+
+```bash
+python scripts/summarize-decode.py --candidate-mode dflash \
+  --pair "$run/pear-$dflash" "$run/pear-$dflash" \
+  --out results
 ```
 
 ---
