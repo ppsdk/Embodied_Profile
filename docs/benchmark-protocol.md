@@ -1,4 +1,45 @@
-# Direct Action RUA 优化的文献与实验协议
+# 双模型长推理解码协议
+
+2026-12-24 · 以现有 LIBERO400 的双相机图像和本体状态为固定输入。在完整历史组每个任务族首轮生成有效动作的回合中，按输出 token 数和回合名排序，取下中位、最长和次长各一条。12 条输入用于同一模型内的成对比较，选样偏向 TurboRUA 的历史长输出。PEAR 使用自身聊天模板与分词器，单独统计实际生成长度。长输出统计阈值为 4,096 个输出 token。
+
+| 参数 | 原生 | 投机 |
+| --- | --- | --- |
+| 生成 | 贪心 | n-gram 匹配 3–8 个 token，提议 4 个 token，目标模型验证 |
+| 上下文上限 / 输出上限 | 32,768 / 16,384 | 同左 |
+| 缓存与并发 | 关闭跨请求前缀缓存，单并发，预热 32 token | 同左 |
+| 对照检查 | 消息、实际 prompt token、输出 token 和解析动作的摘要 | 逐请求配对 |
+
+吞吐为所有请求生成 token 数减去每条请求的首 token，再除以服务端累计解码秒数。请求墙钟包含本地 HTTP 调用。NVML 按约 100 ms 对作业分配的卡采样，利用率按样本加权，峰值显存包含引擎预分配。输出 token 一致的子集用于同输出比较。任务成败由后续仿真闭环测量。
+
+## 复现
+
+在现有 TurboRUA 部署节点运行。PEAR 使用原始 BF16 权重，下载脚本会校验两个分片的 SHA-256。共享目录需包含 `scripts/decode.sbatch`、`scripts/decode-bench.py`、`rua_runtime/*.py` 以及 CPU 作业生成的 `panel/`。输入目录为已完成的 `bench/libero400_3gpu/`。在仓库根目录准备独立批次，先检查节点上已分配及排队的 GPU 作业，确保项目合计最多 3 张。
+
+```bash
+hostname
+pwd
+resources
+base="/DATA/sync/$USER/Embodied_Profile"
+run=$(mktemp -d "$base/decode.XXXXXXXX")
+tar -cf - rua_runtime/*.py scripts/decode* | tar -xf - -C "$run"
+panel=$(sbatch --parsable -p h100 -w h100-ksy-01 -c 2 --mem=8G -t 00:35:00 \
+  --output="$run/panel-%j.log" --wrap="srun /DATA/disk0/$USER/miniconda3/bin/python $PWD/scripts/decode-panel.py $base/bench/libero400_3gpu $run/panel")
+weights=$(sbatch --parsable --chdir="$run" "$PWD/scripts/prepare-pear.sbatch")
+turbo=$(sbatch --parsable --kill-on-invalid-dep=yes --dependency="afterok:$panel" --chdir="$run" "$run/scripts/decode.sbatch" turbo)
+pear=$(sbatch --parsable --kill-on-invalid-dep=yes --dependency="afterok:$weights:$turbo" --chdir="$run" "$run/scripts/decode.sbatch" pear)
+```
+
+两组作业退出后，在已激活的 Conda 环境中汇总。每个 `--pair` 依次指定原生和投机作业根目录。出现中断时，可在 `decode.sbatch` 参数的模型名后追加 `native` 或 `ngram` 以单独恢复对应策略。
+
+```bash
+python scripts/summarize-decode.py --pair "$run/turbo-$turbo" "$run/turbo-$turbo" \
+  --pair "$run/pear-$pear" "$run/pear-$pear" --out results
+cp "$run/panel/reasoning.csv" results/
+```
+
+---
+
+# 历史协议 · Direct Action RUA 调度
 
 更新日期：2026-12-17（北京时间）
 

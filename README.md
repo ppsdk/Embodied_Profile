@@ -1,13 +1,13 @@
 # Embodied Profile
 
-本项目研究**多个 Direct Action Robot-Use Agent（RUA）的统一本地推理运行时**。在同一台 Linux 主机上，hiAgent 管理回合和请求，RUA 适配器连接各自的模型、KV 状态和动作协议，vLLM 在本机 GPU 上运行推理，LIBERO 在 CPU 上模拟机器人。TurboRUA 是首个实现锚点，PEAR 和其他 RUA 作为后续适配对象。主指标从观测就绪计到动作可交给控制器，同时跟踪整回合耗时、成功率和失败原因。
+当前研究**机器人直接动作模型的长推理解码加速**。以 TurboRUA 4B 和 PEAR 27B 为双模型验证对象，在相同 LIBERO 观测上比较原生与投机解码，检查推理 token 占比、验证成本、实际吞吐、动作一致性和显存。闭环目标是在保持任务成功率的条件下降低观测到动作就绪的 P95 延迟。
 
 | 入口 | 内容 |
 | --- | --- |
 | [TurboRUA 闭环实验结果](docs/experimental-results.md) | LIBERO400 同初态配对，Serial-Full 成功 277/400，Serial-Window 成功 273/400。包含动作就绪延迟、停止原因和 40 初态精度对照 |
-| [本地框架选型与研究计划](docs/research-plan.md) | Direct Action 主线、反馈感知状态驻留、真机安全边界和分阶段实施方案 |
+| [长推理解码研究计划](docs/research-plan.md) | 双模型可行性、固定观测对照和闭环验证 |
+| [双模型解码协议](docs/benchmark-protocol.md) | 实验配置、运行命令和判定标准 |
 | [Linux 单机运行说明](docs/cloud-run.md) | 在一台云服务器上自托管模型、运行仿真与首组对照 |
-| [文献与 Benchmark 协议](docs/benchmark-protocol.md) | 已核对文献、纯运行时比较方法、LIBERO 分层、真机指标和停止条件 |
 | [研究文献](literature-local/README.md) | 多 RUA Direct Action、框架源码与相邻工作 |
 | [历史归档](archive/vla/README.md) | 原 VLA 主稿、双语阅读页、原型和 45 篇文献 |
 
