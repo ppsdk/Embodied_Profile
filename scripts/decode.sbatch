@@ -20,6 +20,7 @@ case "$1" in
 esac
 work="/DATA/disk0/$USER/rua-turborua"
 model="$work/models/$revision"
+draft="$work/models/pear-dflash2-25ecb81d5f895f0787e3d4c4cda836e064a2867f"
 engine="$work/envs/engine/bin"
 sim="$work/envs/libero/bin/python"
 out="$PWD/$1-$SLURM_JOB_ID"
@@ -53,12 +54,23 @@ for mode in ${2:-native ngram}; do
     port=$("$sim" -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
     url="http://127.0.0.1:$port"
     extra=()
-    if [[ "$mode" == ngram ]]; then
-        extra=(--speculative-config '{"method":"ngram","num_speculative_tokens":4,"prompt_lookup_min":3,"prompt_lookup_max":8}')
-    fi
+    gpu_fraction="$fraction"
+    case "$mode" in
+        native) ;;
+        ngram)
+            extra=(--speculative-config '{"method":"ngram","num_speculative_tokens":4,"prompt_lookup_min":3,"prompt_lookup_max":8}')
+            ;;
+        dflash)
+            [[ "$1" == pear && -f "$draft/model.safetensors" && -f "$draft/config.json" ]] || exit 2
+            cp "$draft/SHA256SUMS" "$out/"
+            gpu_fraction=0.72
+            extra=(--speculative-config "{\"method\":\"dflash\",\"model\":\"$draft\",\"num_speculative_tokens\":7,\"draft_sample_method\":\"probabilistic\"}")
+            ;;
+        *) exit 2 ;;
+    esac
     echo "Starting $1 $mode $(date -Is)"
     "$engine/vllm" serve "$model" --served-model-name "$1" --host 127.0.0.1 --port "$port" \
-        --max-model-len 32768 --max-num-seqs 1 --gpu-memory-utilization "$fraction" \
+        --max-model-len 32768 --max-num-seqs 1 --gpu-memory-utilization "$gpu_fraction" \
         --generation-config vllm --reasoning-parser qwen3 --no-enable-prefix-caching \
         --limit-mm-per-prompt '{"image":2,"video":0}' "${extra[@]}" > "$log" 2>&1 &
     server=$!

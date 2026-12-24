@@ -34,9 +34,9 @@ def summarize(rows):
                 peak_gib=max(int(r["peak_bytes"]) for r in rows) / 2**30)
 
 
-def compare(native_dir, spec_dir):
+def compare(native_dir, spec_dir, candidate_mode="ngram"):
     left = read(native_dir, "native")
-    right = read(spec_dir, "ngram")
+    right = read(spec_dir, candidate_mode)
     if left.keys() != right.keys():
         raise ValueError("mismatched request sets")
     pairs = [(left[k], right[k]) for k in sorted(left)]
@@ -50,7 +50,7 @@ def compare(native_dir, spec_dir):
             (a, b) for a, b in pairs if a["output_hash"] == b["output_hash"]])):
         if not subset:
             continue
-        for i, mode in enumerate(("native", "ngram")):
+        for i, mode in enumerate(("native", candidate_mode)):
             stats = summarize([p[i] for p in subset])
             if not math.isfinite(stats["tokens_per_s"]):
                 raise ValueError("nonfinite rate")
@@ -71,14 +71,15 @@ def write(path, rows):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pair", nargs=2, action="append", required=True, type=Path,
-                        metavar=("NATIVE_ROOT", "NGRAM_ROOT"))
+                        metavar=("NATIVE_ROOT", "CANDIDATE_ROOT"))
+    parser.add_argument("--candidate-mode", choices=("ngram", "dflash"), default="ngram")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     tables = []
     records = []
     shared = None
     for baseline, candidate in args.pair:
-        stats, rows = compare(baseline, candidate)
+        stats, rows = compare(baseline, candidate, args.candidate_mode)
         hashes = {row["input_hash"] for row in rows}
         if len(hashes) != 12 or (shared is not None and shared != hashes):
             raise ValueError("different image panels")

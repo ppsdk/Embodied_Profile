@@ -82,7 +82,7 @@ def main():
     parser.add_argument("url")
     parser.add_argument("model")
     parser.add_argument("uuid")
-    parser.add_argument("strategy", choices=("native", "ngram"))
+    parser.add_argument("strategy", choices=("native", "ngram", "dflash"))
     args = parser.parse_args()
     inputs = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(args.panel.glob("*.json"))]
     if len(inputs) != 12 or len({item["sha256"] for item in inputs}) != len(inputs):
