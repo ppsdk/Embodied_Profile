@@ -4,10 +4,11 @@
 
 | 入口 | 内容 |
 | --- | --- |
+| [TurboRUA 闭环实验结果](docs/experimental-results.md) | LIBERO400 同初态配对，Serial-Full 成功 277/400，Serial-Window 成功 273/400。包含动作就绪延迟、停止原因和 40 初态精度对照 |
 | [本地框架选型与研究计划](docs/research-plan.md) | Direct Action 主线、反馈感知状态驻留、真机安全边界和分阶段实施方案 |
 | [Linux 单机运行说明](docs/cloud-run.md) | 在一台云服务器上自托管模型、运行仿真与首组对照 |
 | [文献与 Benchmark 协议](docs/benchmark-protocol.md) | 已核对文献、纯运行时比较方法、LIBERO 分层、真机指标和停止条件 |
 | [研究文献](literature-local/README.md) | 多 RUA Direct Action、框架源码与相邻工作 |
 | [历史归档](archive/vla/README.md) | 原 VLA 主稿、双语阅读页、原型和 45 篇文献 |
 
-首个可执行入口是 `python -m rua_runtime.libero`。它运行一个 LIBERO 回合并输出逐轮 trace，当前接入 TurboRUA，后续通过 RUA 适配器接入 PEAR 和其他 Direct Action RUA。真实 GPU 和闭环指标由云服务器实验产生。
+`python -m rua_runtime.libero` 运行一个 TurboRUA LIBERO 回合并输出 JSON 摘要。加上 `--trace runs/episode.jsonl` 可保存逐事件时间线、相机输入、原始回复和动作。随后运行 `python -m rua_runtime.replay runs/episode.jsonl`，离线重建请求并核对动作与控制顺序。[采集与回放说明](docs/cloud-run.md#采集与回放固定轨迹)

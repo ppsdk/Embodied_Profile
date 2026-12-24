@@ -1,0 +1,13 @@
+method,suite,episodes,successes,success_rate,wall_total_s,wall_mean_s,calls_total,replies_total,actions_total,steps_total,prefill_total_s,decode_total_s,tokenize_total_s,episode_over,invalid_model_action,model_request_failed,budget_exhausted
+all4,libero_10,10,4,0.4,2807.571,280.7571,309,,305,3280,,,,6,2,2,0
+all4,libero_goal,10,6,0.6,1976.945,197.6945,165,,164,1732,,,,9,0,1,0
+all4,libero_object,10,10,1.0,555.517,55.551700000000004,95,,95,1343,,,,10,0,0,0
+all4,libero_spatial,10,8,0.8,784.716,78.4716,99,,99,1466,,,,10,0,0,0
+bf16,libero_10,10,4,0.4,3500.984,350.09839999999997,357,,354,4075,,,,7,1,2,0
+bf16,libero_goal,10,7,0.7,1855.7359999999999,185.5736,162,,161,1599,,,,9,1,0,0
+bf16,libero_object,10,9,0.9,935.707,93.5707,110,,110,1534,,,,10,0,0,0
+bf16,libero_spatial,10,9,0.9,522.338,52.233799999999995,94,,94,1448,,,,10,0,0,0
+mlp4,libero_10,10,5,0.5,2939.902,293.9902,303,,301,3488,,,,8,1,1,0
+mlp4,libero_goal,10,7,0.7,1069.868,106.98679999999999,130,,130,1676,,,,10,0,0,0
+mlp4,libero_object,10,9,0.9,622.4250000000001,62.24250000000001,100,,100,1424,,,,10,0,0,0
+mlp4,libero_spatial,10,9,0.9,692.641,69.2641,95,,95,1404,,,,10,0,0,0

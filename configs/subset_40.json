@@ -1,0 +1,460 @@
+{
+  "env_class": "turborua.envs.libero.env.LiberoEnv",
+  "data_source": "suite",
+  "sampling": {
+    "seed": 42,
+    "method": "First official trial for each task from subset_400.json, used as a 40-episode development panel.",
+    "source_subset": "subset_160.json",
+    "source_sha256": "a9558fc747656db8373e685d87f8150e97d638e65040932315287adb08d41b7e",
+    "episodes": 40,
+    "episodes_by_suite": {
+      "libero_goal": 10,
+      "libero_spatial": 10,
+      "libero_object": 10,
+      "libero_10": 10
+    },
+    "score": "Raw micro average: total successes / 40. This is a development panel, not the full LIBERO400."
+  },
+  "env": [
+    {
+      "suite": [
+        "libero_goal"
+      ],
+      "task_id": [
+        0
+      ],
+      "trial_id": [
+        28
+      ]
+    },
+    {
+      "suite": [
+        "libero_goal"
+      ],
+      "task_id": [
+        1
+      ],
+      "trial_id": [
+        48
+      ]
+    },
+    {
+      "suite": [
+        "libero_goal"
+      ],
+      "task_id": [
+        2
+      ],
+      "trial_id": [
+        27
+      ]
+    },
+    {
+      "suite": [
+        "libero_goal"
+      ],
+      "task_id": [
+        3
+      ],
+      "trial_id": [
+        43
+      ]
+    },
+    {
+      "suite": [
+        "libero_goal"
+      ],
+      "task_id": [
+        4
+      ],
+      "trial_id": [
+        42
+      ]
+    },
+    {
+      "suite": [
+        "libero_goal"
+      ],
+      "task_id": [
+        5
+      ],
+      "trial_id": [
+        25
+      ]
+    },
+    {
+      "suite": [
+        "libero_goal"
+      ],
+      "task_id": [
+        6
+      ],
+      "trial_id": [
+        13
+      ]
+    },
+    {
+      "suite": [
+        "libero_goal"
+      ],
+      "task_id": [
+        7
+      ],
+      "trial_id": [
+        48
+      ]
+    },
+    {
+      "suite": [
+        "libero_goal"
+      ],
+      "task_id": [
+        8
+      ],
+      "trial_id": [
+        7
+      ]
+    },
+    {
+      "suite": [
+        "libero_goal"
+      ],
+      "task_id": [
+        9
+      ],
+      "trial_id": [
+        27
+      ]
+    },
+    {
+      "suite": [
+        "libero_spatial"
+      ],
+      "task_id": [
+        0
+      ],
+      "trial_id": [
+        34
+      ]
+    },
+    {
+      "suite": [
+        "libero_spatial"
+      ],
+      "task_id": [
+        1
+      ],
+      "trial_id": [
+        35
+      ]
+    },
+    {
+      "suite": [
+        "libero_spatial"
+      ],
+      "task_id": [
+        2
+      ],
+      "trial_id": [
+        25
+      ]
+    },
+    {
+      "suite": [
+        "libero_spatial"
+      ],
+      "task_id": [
+        3
+      ],
+      "trial_id": [
+        1
+      ]
+    },
+    {
+      "suite": [
+        "libero_spatial"
+      ],
+      "task_id": [
+        4
+      ],
+      "trial_id": [
+        36
+      ]
+    },
+    {
+      "suite": [
+        "libero_spatial"
+      ],
+      "task_id": [
+        5
+      ],
+      "trial_id": [
+        40
+      ]
+    },
+    {
+      "suite": [
+        "libero_spatial"
+      ],
+      "task_id": [
+        6
+      ],
+      "trial_id": [
+        25
+      ]
+    },
+    {
+      "suite": [
+        "libero_spatial"
+      ],
+      "task_id": [
+        7
+      ],
+      "trial_id": [
+        39
+      ]
+    },
+    {
+      "suite": [
+        "libero_spatial"
+      ],
+      "task_id": [
+        8
+      ],
+      "trial_id": [
+        5
+      ]
+    },
+    {
+      "suite": [
+        "libero_spatial"
+      ],
+      "task_id": [
+        9
+      ],
+      "trial_id": [
+        27
+      ]
+    },
+    {
+      "suite": [
+        "libero_object"
+      ],
+      "task_id": [
+        0
+      ],
+      "trial_id": [
+        5
+      ]
+    },
+    {
+      "suite": [
+        "libero_object"
+      ],
+      "task_id": [
+        1
+      ],
+      "trial_id": [
+        21
+      ]
+    },
+    {
+      "suite": [
+        "libero_object"
+      ],
+      "task_id": [
+        2
+      ],
+      "trial_id": [
+        4
+      ]
+    },
+    {
+      "suite": [
+        "libero_object"
+      ],
+      "task_id": [
+        3
+      ],
+      "trial_id": [
+        33
+      ]
+    },
+    {
+      "suite": [
+        "libero_object"
+      ],
+      "task_id": [
+        4
+      ],
+      "trial_id": [
+        22
+      ]
+    },
+    {
+      "suite": [
+        "libero_object"
+      ],
+      "task_id": [
+        5
+      ],
+      "trial_id": [
+        15
+      ]
+    },
+    {
+      "suite": [
+        "libero_object"
+      ],
+      "task_id": [
+        6
+      ],
+      "trial_id": [
+        12
+      ]
+    },
+    {
+      "suite": [
+        "libero_object"
+      ],
+      "task_id": [
+        7
+      ],
+      "trial_id": [
+        48
+      ]
+    },
+    {
+      "suite": [
+        "libero_object"
+      ],
+      "task_id": [
+        8
+      ],
+      "trial_id": [
+        49
+      ]
+    },
+    {
+      "suite": [
+        "libero_object"
+      ],
+      "task_id": [
+        9
+      ],
+      "trial_id": [
+        48
+      ]
+    },
+    {
+      "suite": [
+        "libero_10"
+      ],
+      "task_id": [
+        0
+      ],
+      "trial_id": [
+        43
+      ]
+    },
+    {
+      "suite": [
+        "libero_10"
+      ],
+      "task_id": [
+        1
+      ],
+      "trial_id": [
+        39
+      ]
+    },
+    {
+      "suite": [
+        "libero_10"
+      ],
+      "task_id": [
+        2
+      ],
+      "trial_id": [
+        28
+      ]
+    },
+    {
+      "suite": [
+        "libero_10"
+      ],
+      "task_id": [
+        3
+      ],
+      "trial_id": [
+        19
+      ]
+    },
+    {
+      "suite": [
+        "libero_10"
+      ],
+      "task_id": [
+        4
+      ],
+      "trial_id": [
+        22
+      ]
+    },
+    {
+      "suite": [
+        "libero_10"
+      ],
+      "task_id": [
+        5
+      ],
+      "trial_id": [
+        29
+      ]
+    },
+    {
+      "suite": [
+        "libero_10"
+      ],
+      "task_id": [
+        6
+      ],
+      "trial_id": [
+        23
+      ]
+    },
+    {
+      "suite": [
+        "libero_10"
+      ],
+      "task_id": [
+        7
+      ],
+      "trial_id": [
+        5
+      ]
+    },
+    {
+      "suite": [
+        "libero_10"
+      ],
+      "task_id": [
+        8
+      ],
+      "trial_id": [
+        24
+      ]
+    },
+    {
+      "suite": [
+        "libero_10"
+      ],
+      "task_id": [
+        9
+      ],
+      "trial_id": [
+        47
+      ]
+    }
+  ]
+}
