@@ -62,7 +62,25 @@
 
 n-gram 产生的输出没有与原生输出保持一致，部分请求达到输出上限，且投机模式的有效 token 吞吐更低。当前证据不支持把通用 n-gram 草稿直接用于 TurboRUA 的长推理闭环。需要目标模型专用的草稿模型或验证阶段适配，才能继续讨论投机解码收益。[TurboRUA 解码汇总](../results/turbo_decode_summary.csv) · [逐请求记录](../results/turbo_decode_requests.csv)
 
-PEAR 27B 的 BF16 权重和同样的 12 条输入正在准备。PEAR 公开配置为 27.36B 参数、两个权重分片总计 55.63 GB。其官方仓库还提供专用 DFlash2 草稿模型，后续应以该草稿模型作为 PEAR 投机解码的主要候选，而不是把 TurboRUA 的 n-gram 结果外推到 PEAR。[PEAR 部署说明](https://github.com/mit-han-lab/pear/blob/ee0deca897028af5979226733fbb47ee6135cf7b/examples/models/qwen3_8_27b_pear/deploy/README.md)
+PEAR 27B 的 BF16 权重在同样的 12 条输入上完成了原生和 n-gram 对照。作业 81596 在 `h200-ali-01` 上使用 1 张 H200，模型为 27.36B 参数的公开 PEAR 配置，单条请求顺序执行。n-gram 使用 vLLM 的 3–8 token prompt lookup 和 4 token 草稿长度。
+
+| 指标 | 原生 | n-gram |
+| --- | ---: | ---: |
+| 请求数 | 12 | 12 |
+| 总生成 token | 58,416 | 58,067 |
+| 服务端 decode 时间 | 891.28 s | 865.04 s |
+| 服务端有效 token 吞吐 | 65.53 token/s | 67.11 token/s |
+| 请求墙钟总和 | 893.20 s | 867.11 s |
+| 可解析动作 | 12/12 | 11/12 |
+| 输出 token 一致的请求 | 0/12 | 0/12 |
+| 动作哈希一致的请求 | 1/12 | 1/12 |
+| 投机接受率 | — | 19.83% |
+| 平均 GPU 利用率 | 99.61% | 87.52% |
+| 峰值显存 | 89.07 GiB | 89.05 GiB |
+
+PEAR 上的通用 n-gram 使服务端有效 token 吞吐提高 2.42%，请求墙钟总和减少 2.92%，同时动作解析率从 12/12 降到 11/12，输出 token 没有逐请求一致，动作哈希仅 1/12 一致。GPU 利用率降到 87.52%，显存峰值基本不变。当前结果支持继续验证 PEAR 的目标模型草稿方案，但不支持把通用 n-gram 作为可直接部署的闭环加速方案。[PEAR 解码汇总](../results/pear_decode_summary.csv) · [逐请求记录](../results/pear_decode_requests.csv)
+
+PEAR 官方仓库提供专用 DFlash2 草稿模型，但当前公开 deploy recipe 的 GPU backend 只列出 GB300、RTX 5090 和 RTX PRO 6000，尚未提供 H200 的 DFlash backend。H100/H200 路径使用 PEAR 的 MTP speculative decoding，需要确认当前 PEAR checkpoint 是否带有可用的 MTP 权重。后续应先完成 H200 backend 或 MTP 权重入口的兼容性检查，再在这 12 条输入和单卡资源上测量专用草稿的接受率、动作一致性与端到端吞吐。[PEAR 部署说明](https://github.com/mit-han-lab/pear/blob/ee0deca897028af5979226733fbb47ee6135cf7b/examples/models/qwen3_8_27b_pear/deploy/README.md)
 
 ## 回合停止原因
 

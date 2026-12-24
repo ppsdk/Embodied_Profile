@@ -31,7 +31,7 @@ weights = {
     "model-00001-of-00002.safetensors": (49891035984, "d9a150d119cf966ef8b797fa96fd911c88128c2a5b735a6592a941adda1aa790"),
     "model-00002-of-00002.safetensors": (5744035376, "4f0a55d9f3069ad67cfa60bc3058cf917fddbdf42be5911547b4073b02ac28bb"),
 }
-chunk = 64 * 1024**2
+chunk = 16 * 1024**2
 
 def fetch(name, dest, start, size):
     end = min(start + chunk, size) - 1
@@ -39,7 +39,7 @@ def fetch(name, dest, start, size):
         return
     for attempt in range(5):
         tmp = dest.with_suffix(".downloading")
-        result = subprocess.run(["curl", "-fsSL", "--range", f"{start}-{end}", "--max-time", "240",
+        result = subprocess.run(["curl", "-fsSL", "--range", f"{start}-{end}", "--max-time", "120",
                                  "--max-filesize", str(chunk), "--dump-header", "-",
                                  f"{base}/{name}", "-o", str(tmp)], stdout=subprocess.PIPE)
         expected = f"content-range: bytes {start}-{end}/{size}".encode()
@@ -69,13 +69,27 @@ for name in names:
     tmp.replace(root / name)
 print("configuration ready", revision)
 for name, (size, sha) in weights.items():
+    # Reuse complete 64 MiB parts from an earlier interrupted download.
+    legacy = 64 * 1024**2
+    target_chunk = 16 * 1024**2
+    for start in range(0, size, legacy):
+        old = root / f"{name}.{start}.part"
+        if not old.exists() or old.stat().st_size != min(legacy, size - start):
+            continue
+        pieces = []
+        with old.open("rb") as source:
+            for offset in range(start, min(start + legacy, size), target_chunk):
+                pieces.append((offset, source.read(min(target_chunk, size - offset))))
+        for offset, content in pieces:
+            (root / f"{name}.{offset}.part").write_bytes(content)
+        old.unlink()
     path = root / name
     if path.exists() and digest(path) == sha:
         continue
     starts = range(0, size, chunk)
     def download(start):
         fetch(name, root / f"{name}.{start}.part", start, size)
-    with ThreadPoolExecutor(max_workers=20) as pool:
+    with ThreadPoolExecutor(max_workers=32) as pool:
         for i, _ in enumerate(pool.map(download, starts), 1):
             if i % 32 == 0 or i == len(starts):
                 print(name, i, "/", len(starts))
