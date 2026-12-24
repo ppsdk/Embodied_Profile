@@ -80,7 +80,25 @@ PEAR 27B 的 BF16 权重在同样的 12 条输入上完成了原生和 n-gram �
 
 PEAR 上的通用 n-gram 使服务端有效 token 吞吐提高 2.42%，请求墙钟总和减少 2.92%，同时动作解析率从 12/12 降到 11/12，输出 token 没有逐请求一致，动作哈希仅 1/12 一致。GPU 利用率降到 87.52%，显存峰值基本不变。当前结果支持继续验证 PEAR 的目标模型草稿方案，但不支持把通用 n-gram 作为可直接部署的闭环加速方案。[PEAR 解码汇总](../results/pear_decode_summary.csv) · [逐请求记录](../results/pear_decode_requests.csv)
 
-PEAR 官方仓库提供专用 DFlash2 草稿模型，但当前公开 deploy recipe 的 GPU backend 只列出 GB300、RTX 5090 和 RTX PRO 6000，尚未提供 H200 的 DFlash backend。H100/H200 路径使用 PEAR 的 MTP speculative decoding，需要确认当前 PEAR checkpoint 是否带有可用的 MTP 权重。后续应先完成 H200 backend 或 MTP 权重入口的兼容性检查，再在这 12 条输入和单卡资源上测量专用草稿的接受率、动作一致性与端到端吞吐。[PEAR 部署说明](https://github.com/mit-han-lab/pear/blob/ee0deca897028af5979226733fbb47ee6135cf7b/examples/models/qwen3_8_27b_pear/deploy/README.md)
+PEAR 官方仓库提供专用 DFlash2 草稿模型。当前公开 deploy recipe 的 GPU backend 只列出 GB300、RTX 5090 和 RTX PRO 6000，尚未提供 H200 的专用 backend。已下载的 PEAR 27B checkpoint 不含 MTP 或 draft 权重，因此本次在 H200 上使用 vLLM 0.28.0 的通用 `dflash` 路径，加载 7 个 DFlash2 草稿 token，作业 81626 使用 1 张 H200。
+
+| 指标 | 原生 | DFlash2 |
+| --- | ---: | ---: |
+| 请求数 | 12 | 12 |
+| 总生成 token | 58,416 | 63,591 |
+| 服务端 decode 时间 | 876.70 s | 258.68 s |
+| 服务端有效 token 吞吐 | 66.62 token/s | 245.79 token/s |
+| 请求墙钟总和 | 878.72 s | 260.69 s |
+| 可解析动作 | 12/12 | 12/12 |
+| 输出 token 一致的请求 | 0/12 | 0/12 |
+| 动作哈希一致的请求 | 0/12 | 0/12 |
+| 投机接受率 | — | 53.25% |
+| 平均 GPU 利用率 | 99.55% | 98.61% |
+| 峰值显存 | 89.07 GiB | 99.28 GiB |
+
+DFlash2 将服务端有效 token 吞吐提高到原生的 3.69 倍，decode 时间减少 70.49%，请求墙钟总和减少 70.33%。生成 token 数增加 8.86%，峰值显存增加约 10.22 GiB，GPU 利用率仍接近满载。12 条请求的动作都能解析，但没有一条与原生动作哈希一致。vLLM 日志还记录 DFlash 草稿不接收外部多模态 embedding，使用文本输入。当前结果证明 PEAR 长推理解码加速在单卡服务层面可行，但动作保持性和闭环任务收益仍未建立，不能直接把 DFlash2 作为可替换的闭环策略。[PEAR DFlash2 解码汇总](../results/pear_dflash_decode_summary.csv) · [逐请求记录](../results/pear_dflash_decode_requests.csv)
+
+下一项应在相同 LIBERO 控制协议上做原生与 DFlash2 的闭环成功率、动作延迟和失败原因配对，重点检查多模态草稿输入和基座 checkpoint 的兼容性。[PEAR 部署说明](https://github.com/mit-han-lab/pear/blob/ee0deca897028af5979226733fbb47ee6135cf7b/examples/models/qwen3_8_27b_pear/deploy/README.md)
 
 ## 回合停止原因
 
