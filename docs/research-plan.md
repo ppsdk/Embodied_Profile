@@ -93,6 +93,16 @@ DFlash2 和 SpecRUA 说明投机验证可以加速模型或工具路径。vLLM�
 
 检索日期为 2026-12-25。已查询 arXiv、Crossref、OpenAlex 和 ACL Anthology。Google Scholar 连接超时，OpenReview 限流，CVF 访问受限，PMLR 搜索页未返回结果。已核读的直接邻近材料包括 SpecRUA、DFlash2、PEAR-Go、AsyncRUA、PORA、AWARE 和 Refinement vs. Replanning。
 
+## 投稿定位判断
+
+当前仓库已经有动机、双模型基线和固定输入的 DFlash2 复现，尚未有截止期调度器、版本化 KV、请求抢占或闭环系统增益。因此现在还不具备 ICML 或 ICCAD 主会论文的完整证据链。
+
+ICML 方向要求把运行时机制提炼为可迁移的机器学习系统方法，给出明确的调度目标、可复现的决策规则或学习算法，并在 TurboRUA、PEAR 以及至少一个非具身 serving 负载上证明方法不是单一模型工程调参。仅有 PEAR 的 3.69× 复现和 LIBERO 上的部署测量不足以支撑这个定位。ICML 官方范围包含 machine learning systems、reinforcement learning、robotics 和 application-driven ML。[ICML 2026 Call for Papers](https://icml.cc/Conferences/2026/CallForPapers)
+
+ICCAD 方向更适合把工作写成面向 physical AI 的软硬件协同架构。需要明确 GPU 或加速器的执行资源模型、显存和带宽约束、阶段级调度器、抢占或缓存机制，以及相对于静态 serving 的硬件利用率和端到端收益。只做 HTTP 外层编排会显得离 EDA 和系统架构过远。ICCAD 2026 官方范围覆盖 system-level architecture、AI 与 hardware 的交叉以及 physical AI for embodied intelligence。[ICCAD 2026 Call for Papers](https://iccad.com/2026/authors/call-for-papers)
+
+以当前基础设施取向，最自然的主会叙事是 MLSys、ASPLOS、EuroSys、RTAS 或相关系统会议。若补上可泛化的学习型调度器和跨负载实验，可以再考虑 ICML。若补上硬件资源模型、加速器或 GPU 架构协同以及 physical-AI 负载设计，可以考虑 ICCAD。两条路线都需要新的运行时结果，不能靠现有基线结果直接投稿。
+
 ---
 
 ## 先期方案 · 固定输入的投机解码评测
