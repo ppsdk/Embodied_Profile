@@ -11,8 +11,8 @@
 #SBATCH --gres=gpu:h200:1
 #SBATCH --time=24:00:00
 #SBATCH --job-name=scheduler-behavior
-#SBATCH --output=logs/scheduler_behavior_%x_%j.log
-#SBATCH --error=logs/scheduler_behavior_%x_%j.err
+#SBATCH --output=/DATA/sync/%u/Embodied_Profile/logs/scheduler_behavior_%x_%j.log
+#SBATCH --error=/DATA/sync/%u/Embodied_Profile/logs/scheduler_behavior_%x_%j.err
 
 set -euo pipefail
 umask 077
@@ -25,6 +25,7 @@ esac
 
 shared="/DATA/sync/$USER/Embodied_Profile"
 work="/DATA/disk0/$USER/rua-turborua"
+export WORK_DIR="$work"
 project="$work/runs/$SLURM_JOB_ID/project"
 local_out="$work/runs/$SLURM_JOB_ID/output"
 dest="$shared/bench/scheduler_behavior/$policy"
