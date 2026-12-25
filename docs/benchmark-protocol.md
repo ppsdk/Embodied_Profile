@@ -59,7 +59,7 @@ python scripts/summarize-decode.py --candidate-mode dflash \
 | 具身闭环 OOD | LIBERO-Plus、LIBERO-Para | 优先 PEAR，随后 TurboRUA | 扰动和未见状态迁移 |
 | 系统压力 | 从真实闭环轨迹生成的 trace replay，扫描到达间隔、并发、上下文长度和 freshness budget | 两个模型后端 | serving 延迟与 GPU 资源效率 |
 
-主比较至少包含 Native、固定 DFlash2、固定 heuristic、行为克隆、contextual bandit、IQL、CQL、Rule+CQL 和离线 oracle。Online PPO 作为仿真中的样本效率对照。Rule-only、CQL-without-shield 和 Rule+CQL 需要同时出现，用于分离规则约束与离线 RL 的作用。
+主比较至少包含 Native、固定 DFlash2、固定 heuristic、contextual bandit、IQL、CQL、Rule+CQL 和离线 oracle。Online PPO 作为仿真中的样本效率对照。Rule-only、CQL-without-shield 和 Rule+CQL 需要同时出现，用于分离规则约束与离线 RL 的作用。
 
 主要指标为成功率、动作就绪 P50/P95/P99、完整回合耗时、GPU 时间、deadline miss、过期动作率、回退率、GPU 利用率和峰值显存。所有闭环结果使用相同初态配对，报告 Wilson 区间和配对 bootstrap 区间。系统压力测试报告中位数、P95、P99，并固定随机种子和 trace。
 

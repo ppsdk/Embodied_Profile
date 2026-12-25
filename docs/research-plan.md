@@ -81,7 +81,7 @@ G(s, a) = task_success - λ_latency · normalized_latency
 
 调度器的训练流程如下。
 
-1. 用多行为策略轨迹训练行为策略估计器和 CQL Q 网络。
+1. 用多行为策略轨迹训练 CQL Q 网络，并单独估计数据覆盖和动作分布。
 2. 在验证集用成功率约束选择成本权重。测试集不再调权重。
 3. 用 masked argmax 或 masked soft policy 选择动作，rule shield 负责最后的安全检查。
 4. 在冻结模型的真实闭环上部署，记录所有系统成本和任务结果。
@@ -118,13 +118,23 @@ utility = task_success - cost
 
 PEAR 适配器优先覆盖 LIBERO、LIBERO-Plus 和 trace replay。TurboRUA 先覆盖 LIBERO400 与 LIBERO-Plus，再进行同一调度器的跨模型迁移。若 RoboDojo 的 PEAR 环境能在 3 卡限制内稳定运行，将作为第四个具身负载。它用于验证跨环境迁移，不改变前三个主结果的分母。
 
-主比较表包含 Native、固定 DFlash2、固定 heuristic、行为克隆、contextual bandit、IQL、CQL、Rule+CQL 和离线 oracle。Online PPO 只作为仿真样本效率对照，报告相同环境交互预算下的结果。Rule+CQL 是主方法，CQL without shield、Rule without learning 和 BC 说明各组件的独立贡献。
+主比较表包含 Native、固定 DFlash2、固定 heuristic、contextual bandit、IQL、CQL、Rule+CQL 和离线 oracle。Online PPO 只作为仿真样本效率对照，报告相同环境交互预算下的结果。Rule+CQL 是主方法，CQL without shield 和 Rule-only 说明各组件的独立贡献。
 
 所有方法使用相同初态、相同模型、相同提示、相同采样和相同 GPU 预算。闭环结果按初态配对计算成功率差和 latency 差，报告 Wilson 区间与配对 bootstrap 区间。系统压力测试使用固定 trace 和重复种子，报告中位数、P95、P99 和 GPU 显存峰值。
 
 关键消融包括去掉 freshness/slack 特征、去掉系统成本特征、去掉 action mask、去掉 CQL 保守项、只允许 backend 选择、只允许草稿长度选择、去掉 KV 特征、减少行为策略覆盖，以及 TurboRUA 训练后直接迁移 PEAR。还要做数据规模曲线，比较 10%、25%、50% 和 100% 行为轨迹。
 
 直接参考的工作包括 Offline-LD，它在 job-shop dispatch 中使用 CQL、离散动作掩码和离线调度数据；OREO，它把 offline RL 用于 LLM 多步推理并在 ALFWorld 上验证；SOCD，它研究延迟约束下的离线资源调度和拉格朗日约束；Learned Best-Effort LLM Serving，它用 RL 学习服务质量路由；以及 Hard and Soft Real-Time DNN Inference Scheduling，它把 RL 调度器与确定性安全运行时分开。它们分别提供离线调度、推理决策、时延约束、LLM serving 和安全层的参考，不能直接当作本项目的等价方法。[Offline-LD](https://arxiv.org/abs/2409.10589) · [OREO](https://arxiv.org/abs/2412.16145) · [SOCD](https://arxiv.org/abs/2501.12942) · [Learned Best-Effort LLM Serving](https://arxiv.org/abs/2401.07886) · [Hard and Soft Real-Time DNN Scheduling](https://arxiv.org/abs/2610.29503)
+
+### 创新度与可行性判断
+
+**创新度为中等偏上，前提是把贡献放在具身推理运行时的决策问题和验证闭环上。** CQL、动作掩码、规则安全层和离线调度分别已有先例。把这些组件直接拼接，创新度不足以单独支撑 ICML。潜在的新意来自四个约束同时存在时的系统化处理：动作新鲜度预算、观测版本失效、backend 级计算选择和后续任务结果。论文必须证明这些约束共同改变了最优调度，而不是只展示 CQL 比一个固定阈值快。
+
+对 ICML，核心贡献需要是一个可迁移的受约束序列决策问题和离线学习方法。至少要证明 CQL 在留出任务和第二个 RUA 上超过 contextual bandit，说明调度动作确实具有长期价值。若 Rule+CQL 只超过 Native，却不超过 contextual bandit，ICML 的 RL 主张应收窄为状态条件调度。对 MLSys，创新度要求低一些，但必须有真正的 runtime 机制，包括请求版本、取消、KV 或后端切换，以及 trace-driven 的资源和延迟结果。只有 HTTP 外层路由时，应称为 orchestration。
+
+**可行性为中等偏上。** 请求级离散动作、冻结模型和 LIBERO 分支 rollout 在 3 张卡内可实现。训练小型 CQL scheduler 的显存和算力开销很低，主要成本来自生成覆盖充分的 PEAR 轨迹。可以通过复用现有 800 回合状态、优先在 TurboRUA 生成行为轨迹、对 PEAR 使用 12 条固定输入和少量闭环分支来控制成本。完整的 token 级早停、跨请求 KV 迁移和 GPU 阶段抢占仍是高风险工程，不应放在第一版主结果之前。
+
+最可能推翻主线的结果有三类。第一，contextual bandit 已经达到 CQL，说明长期 RL 没有必要。第二，Rule+CQL 的收益只在固定输入或单一模型出现，说明策略学到的是模型和负载特例。第三，加入真实排队、KV 和取消成本后，离线 oracle 的收益消失，说明 runtime 开销抵消了调度收益。任何一种结果出现，都应收窄论文主张，而不是继续堆叠 RL 组件。
 
 ### RL 调度器的 MDP 定义
 
