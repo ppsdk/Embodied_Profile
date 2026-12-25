@@ -203,6 +203,17 @@ class SchedulerReplayTest(unittest.TestCase):
         self.assertEqual(summary["observed_outcome_rows"], 1)
         self.assertEqual(summary["output_tokens"]["n"], 2)
 
+    def test_baseline_report_does_not_claim_oracle_episode_success(self):
+        analysis = load_script("evaluate-scheduler-baselines.py")
+        row = {"schema_version": 2, "state_key": "s1", "episode_id": "random-path",
+               "split": "test", "source": "closed_loop_trace", "action": "native+kv-recompute",
+               "state": {"suite": "libero_goal", "prompt_tokens": 10},
+               "outcome": {"action_ready_s": 1.0, "freshness_budget_s": 10},
+               "task_success": True, "metadata": {"task_identity": "task:0:0"},
+               "observed_outcome": True}
+        summary = analysis.summarize([row], report_episode_success=False)
+        self.assertNotIn("episode_success_rate", summary)
+
 
 class SchedulerBaselineAnalysisTest(unittest.TestCase):
     def test_oracle_and_bandit_are_support_matched(self):

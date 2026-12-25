@@ -114,7 +114,9 @@ def episode_rows(path: Path, freshness_budget_s: float) -> list[dict[str, Any]]:
             "task_success": bool(data.get("success")) if terminal else None,
             "reward": 1.0 if terminal and data.get("success") else 0.0,
             "observed_outcome": True,
-            "metadata": {"path": str(path), "stop_reason": data.get("stop_reason"),
+            "metadata": {"path": str(path), "task_identity": identity,
+                         "path_episode_id": fallback_id,
+                         "stop_reason": data.get("stop_reason"),
                          "behavior_policy": config.get("behavior_policy", "native"),
                          "state_hash": state_hash},
         }

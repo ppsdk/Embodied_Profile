@@ -58,26 +58,29 @@ def utility(row: dict[str, Any], success_bonus: float, latency_weight: float) ->
 
 
 def summarize(rows: list[dict[str, Any]], selected_actions: Counter[str] | None = None,
-              success_bonus: float = 10.0, latency_weight: float = 1.0) -> dict[str, Any]:
+              success_bonus: float = 10.0, latency_weight: float = 1.0,
+              *, report_episode_success: bool = False) -> dict[str, Any]:
     latencies = [action_outcome(row)["latency"] for row in rows]
     latencies = [float(value) for value in latencies if value is not None]
     latencies.sort()
     terminal = [row for row in rows if action_outcome(row)["terminal"]]
-    episodes = defaultdict(list)
-    for row in terminal:
-        episodes[row.get("episode_id", row["state_key"])].append(row)
-    successful_episodes = sum(any(row.get("task_success") is True for row in values)
-                              for values in episodes.values())
     result = {
         "rows": len(rows),
         "states": len({row["state_key"] for row in rows}),
-        "episodes": len(episodes),
-        "success_rate": successful_episodes / len(episodes) if episodes else None,
         "mean_utility": statistics.mean(utility(row, success_bonus, latency_weight) for row in rows)
         if rows else None,
         "mean_action_ready_s": statistics.mean(latencies) if latencies else None,
         "p95_action_ready_s": latencies[round(0.95 * (len(latencies) - 1))] if latencies else None,
     }
+    if report_episode_success:
+        episodes = defaultdict(list)
+        for row in terminal:
+            identity = row.get("metadata", {}).get("task_identity", row.get("episode_id", row["state_key"]))
+            episodes[identity].append(row)
+        successful_episodes = sum(any(row.get("task_success") is True for row in values)
+                                  for values in episodes.values())
+        result["episodes"] = len(episodes)
+        result["episode_success_rate"] = successful_episodes / len(episodes) if episodes else None
     if selected_actions is not None:
         result["selected_actions"] = dict(selected_actions)
     return result
@@ -136,12 +139,15 @@ def evaluate(rows: list[dict[str, Any]], *, train_split: str = "train", eval_spl
     eval_groups = {key: group for key, group in groups.items()
                    if group[0].get("split") == eval_split and _support_matched(group)}
 
-    native_rows = [_choose_native(group) for group in eval_groups.values()]
+    native_groups = [group for group in eval_groups.values()
+                     if any(row["action"].startswith("native") for row in group)]
+    native_rows = [_choose_native(group) for group in native_groups]
     oracle_rows = [max(group, key=lambda row: (utility(row, success_bonus, latency_weight),
                                                row["action"])) for group in eval_groups.values()]
     train_rows = [row for row in closed_loop if row.get("split") == train_split]
     context_means, global_means = _fit_bandit(train_rows or closed_loop, success_bonus, latency_weight)
     bandit_rows = []
+    bandit_state_keys = set()
     unsupported = 0
     for group in eval_groups.values():
         available = {row["action"]: row for row in group}
@@ -154,6 +160,7 @@ def evaluate(rows: list[dict[str, Any]], *, train_split: str = "train", eval_spl
             unsupported += 1
             continue
         bandit_rows.append(available[selected])
+        bandit_state_keys.add(group[0]["state_key"])
 
     def action_counts(selected):
         return Counter(row["action"] for row in selected)
@@ -161,18 +168,32 @@ def evaluate(rows: list[dict[str, Any]], *, train_split: str = "train", eval_spl
     behavior = {}
     for action in sorted({row["action"] for row in closed_loop}):
         behavior[action] = summarize([row for row in closed_loop if row["action"] == action],
-                                     success_bonus=success_bonus, latency_weight=latency_weight)
+                                     success_bonus=success_bonus, latency_weight=latency_weight,
+                                     report_episode_success=True)
+    common_groups = [group for key, group in eval_groups.items() if key in bandit_state_keys]
+    common_native = [_choose_native(group) for group in common_groups
+                     if any(row["action"].startswith("native") for row in group)]
+    common_oracle = [max(group, key=lambda row: (utility(row, success_bonus, latency_weight),
+                                                row["action"])) for group in common_groups]
     return {
         "config": {"train_split": train_split, "eval_split": eval_split,
                    "success_bonus": success_bonus, "latency_weight": latency_weight,
                    "oracle_definition": "best observed action per state"},
         "coverage": coverage,
-        "native": summarize(native_rows, action_counts(native_rows), success_bonus, latency_weight),
+        "native": {**summarize(native_rows, action_counts(native_rows), success_bonus, latency_weight),
+                   "support_matched_states": len(native_rows),
+                   "support_fraction": len(native_rows) / len(eval_groups) if eval_groups else 0.0},
         "bandit": {**summarize(bandit_rows, action_counts(bandit_rows), success_bonus, latency_weight),
                    "support_matched_states": len(bandit_rows),
                    "unsupported_states": unsupported,
                    "support_fraction": len(bandit_rows) / len(eval_groups) if eval_groups else 0.0},
-        "oracle": summarize(oracle_rows, action_counts(oracle_rows), success_bonus, latency_weight),
+        "common_support": {
+            "states": len(common_groups),
+            "native": summarize(common_native, action_counts(common_native), success_bonus, latency_weight),
+            "oracle": summarize(common_oracle, action_counts(common_oracle), success_bonus, latency_weight),
+        },
+        "oracle": {**summarize(oracle_rows, action_counts(oracle_rows), success_bonus, latency_weight),
+                   "long_horizon_success_valid": False},
         "behavior_policies": behavior,
     }
 

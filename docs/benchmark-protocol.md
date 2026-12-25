@@ -96,6 +96,10 @@ schema version 2 的每行包含 `state`、`action`、`next_state_key`、`done`�
 
 utility 默认使用 `10 × terminal_success - normalized_latency`。这只是 coverage 分析的统一标尺，不是最终 CQL reward。若 oracle 相对 Native 没有稳定上界，或 bandit 已达到 oracle，停止扩展 CQL，收窄为规则/状态条件路由问题。只有在多 action coverage 足够、oracle 有上界且 bandit 留出表现低于 oracle 时，才进入 CQL。
 
+2026-12-25 的首轮 TurboRUA-4B LIBERO-40 采集得到 80 条真实回合。Native 成功 27/40，ngram-4 成功 12/40。Native 记录 6 次 invalid-model-action 和 2 次 model-request-failed，ngram-4 记录 23 次 invalid-model-action 和 1 次 model-request-failed。调度数据集包含 1,037 个 transition、740 个状态和 297 个同状态多 action 状态。测试 split 的 support-matched contextual bandit 覆盖 93/131 个状态，bandit 与 state-wise observed oracle 的共同支持集平均动作就绪时间分别为 5.43 秒和 4.77 秒。这个 oracle 只表示逐状态的 observed-outcome 上界，不能拼接成一条真实长期回合，也不能作为 CQL 已经有效的证据。原始汇总保存在 `results/scheduler_behavior_collection.json` 与 `results/scheduler_behavior_baselines.json`。
+
+首轮结果同时暴露了 ngram-4 的动作协议风险。后续正式主线需要增加一个可用的后端行为策略，或把 ngram-4 限定为 latency-only coverage 行，而不是直接把它作为闭环成功策略。只有在至少两种行为策略都具有可接受的动作解析率和请求完成率后，才用长期 return 比较 CQL 与 contextual bandit。
+
 多行为采集使用单张 GPU 的 Slurm 作业，最多同时运行一张卡。提交前需确认用户已有作业不会使项目总 GPU 超过 2 张。TurboRUA 4B 采集服务把 vLLM 显存水位设为 0.88，保留少量运行时余量，并通过 NVML 记录实际利用率和峰值显存。显存水位是可用上限，不把预分配显存误报为实际 GPU 利用率。
 
 ```bash
