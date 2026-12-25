@@ -20,7 +20,7 @@ flock -x 9
 # An array throttle only applies to one job. Include pending arrays from earlier invocations.
 active=$(squeue -u "$USER" -h -n rua-full,rua-window,rua-rta40,libero400,rta40 -o '%i %j')
 allocated=$(squeue -u "$USER" -h -r -w h200-ali-01 -t RUNNING,COMPLETING,CONFIGURING -o '%b')
-slots=2
+slots=3
 while read -r spec; do
     if [[ "$spec" =~ gpu(:[[:alnum:]_-]+)?:([0-9]+)$ ]]; then
         slots=$((slots - BASH_REMATCH[2]))

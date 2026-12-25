@@ -31,7 +31,7 @@ sha256sum rua_runtime/*.py scripts/run-libero.sh scripts/run-rta-closed-loop.sh 
 cp "$local_out"/{device.json,gpu.csv,runtime.sha256} "$dest/"
 server=''
 trap 'kill "$server" 2>/dev/null || true; wait "$server" || true; cp "$local_out/server.log" "$dest/"' EXIT
-"$engine/vllm" serve "$model" --served-model-name "$served" --host 127.0.0.1 --port "$port" --max-model-len 260096 --max-num-seqs 1 --gpu-memory-utilization 0.88 --generation-config vllm --reasoning-parser qwen3 --mamba-cache-mode align --enable-prefix-caching --enable-prompt-tokens-details --limit-mm-per-prompt '{"image":100,"video":0}' > "$local_out/server.log" 2>&1 & server=$!
+"$engine/vllm" serve "$model" --served-model-name "$served" --host 127.0.0.1 --port "$port" --max-model-len 260096 --max-num-seqs 1 --gpu-memory-utilization 0.72 --generation-config vllm --reasoning-parser qwen3 --mamba-cache-mode align --enable-prefix-caching --enable-prompt-tokens-details --limit-mm-per-prompt '{"image":100,"video":0}' > "$local_out/server.log" 2>&1 & server=$!
 for attempt in {1..240}; do
   kill -0 "$server" 2>/dev/null || { tail -60 "$local_out/server.log"; exit 1; }
   curl -fs --max-time 3 "$url/health" >/dev/null && break

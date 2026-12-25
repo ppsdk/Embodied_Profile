@@ -13,7 +13,7 @@
 
 ## 复现
 
-在现有 TurboRUA 部署节点运行。PEAR 使用原始 BF16 权重，下载脚本会校验两个分片的 SHA-256。共享目录需包含 `scripts/decode.sbatch`、`scripts/decode-bench.py`、`rua_runtime/*.py` 以及 CPU 作业生成的 `panel/`。输入目录为已完成的 `bench/libero400_3gpu/`。在仓库根目录准备独立批次，先检查节点上已分配及排队的 GPU 作业，确保项目合计最多 2 张。
+在现有 TurboRUA 部署节点运行。PEAR 使用原始 BF16 权重，下载脚本会校验两个分片的 SHA-256。共享目录需包含 `scripts/decode.sbatch`、`scripts/decode-bench.py`、`rua_runtime/*.py` 以及 CPU 作业生成的 `panel/`。输入目录为已完成的 `bench/libero400_3gpu/`。在仓库根目录准备独立批次，先检查节点上已分配及排队的 GPU 作业，确保项目合计最多 3 张。
 
 ```bash
 hostname

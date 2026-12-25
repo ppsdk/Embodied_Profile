@@ -14,8 +14,8 @@ if [[ -z "${SLURM_STEP_ID:-}" || "$SLURM_STEP_ID" == batch ]]; then
     exec srun --ntasks=1 bash "$PWD/scripts/decode.sbatch" "$@"
 fi
 case "$1" in
-    turbo) revision=3bb3181240c1289d6ff1eb8726b625e2a1b71ec8; fraction=0.88 ;;
-    pear) revision=65176e435e5fa80a059ebfafaf8215e6ad00a83e; fraction=0.88 ;;
+    turbo) revision=3bb3181240c1289d6ff1eb8726b625e2a1b71ec8; fraction=0.32 ;;
+    pear) revision=65176e435e5fa80a059ebfafaf8215e6ad00a83e; fraction=0.64 ;;
     *) exit 2 ;;
 esac
 work="/DATA/disk0/$USER/rua-turborua"
@@ -63,7 +63,7 @@ for mode in ${2:-native ngram}; do
         dflash)
             [[ "$1" == pear && -f "$draft/model.safetensors" && -f "$draft/config.json" ]] || exit 2
             cp "$draft/SHA256SUMS" "$out/"
-            gpu_fraction=0.88
+            gpu_fraction=0.72
             extra=(--speculative-config "{\"method\":\"dflash\",\"model\":\"$draft\",\"num_speculative_tokens\":7,\"draft_sample_method\":\"probabilistic\"}")
             ;;
         *) exit 2 ;;
