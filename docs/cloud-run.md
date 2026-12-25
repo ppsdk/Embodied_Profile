@@ -64,7 +64,7 @@ bash scripts/run-libero.sh --context window --max-calls 25 --max-tokens 4096 \
 
 在 `h200-ali-01` 的 `/DATA/disk0/$USER/rua-turborua` 下准备前述环境和模型。在登录节点的仓库根目录执行 `bash scripts/submit-turborua.sh libero400`。该入口将运行代码和配置打包到共享盘的独立批次目录，打印目录和作业号。每个分片在计算节点展开快照，启动一个单卡 vLLM 服务，用同一服务顺序执行分配到的初态。M0 和 M1 各有 3 个分片，按清单序号交错分配。所有 M0 分片成功退出后，Slurm 才启动 M1。
 
-参数 `rta40` 运行精度开发面板，依次使用原始权重及 `$WORK_DIR/models/precision-rta/{mlp4,all4}` 下已准备的模型。参数 `both` 通过 `afterok` 将 RTA40 接在 M1 后。提交脚本用文件锁串行检查同名批次，按提交时该用户在节点上已占的 GPU 数从 3 张中扣减可用并发数。RTA40 最多使用 1 张。独立提交的其他作业仍需计入节点总额。
+参数 `rta40` 运行精度开发面板，依次使用原始权重及 `$WORK_DIR/models/precision-rta/{mlp4,all4}` 下已准备的模型。参数 `both` 通过 `afterok` 将 RTA40 接在 M1 后。提交脚本用文件锁串行检查同名批次，按提交时该用户在节点上已占的 GPU 数从 2 张中扣减可用并发数。RTA40 最多使用 1 张。独立提交的其他作业仍需计入项目总额。
 
 在脚本输出的批次目录中，`bench/libero400_3gpu/<method>/shard-<index>/` 保存逐回合报告、JSONL 轨迹、回放结果和 prefill／decode 指标。`bench/rta40/` 保存精度对照。已有结果和汇总命令见[实验结果](experimental-results.md)。
 

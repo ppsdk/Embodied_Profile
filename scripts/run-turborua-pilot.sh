@@ -39,7 +39,7 @@ cp "${BASH_SOURCE[0]}" "$out/pilot.sh"
 trap 'kill "$server" 2>/dev/null || true; wait "$server" || true; cp "$out/server.log" "$dest/"' EXIT
 "$engine/vllm" serve "$model" --served-model-name 336labs/Qwen3.5-4B-TurboRUA-RL \
     --host 127.0.0.1 --port "$port" --max-model-len 260096 --max-num-seqs 1 \
-    --gpu-memory-utilization 0.72 --generation-config vllm --reasoning-parser qwen3 \
+    --gpu-memory-utilization 0.88 --generation-config vllm --reasoning-parser qwen3 \
     --mamba-cache-mode align --enable-prefix-caching --enable-prompt-tokens-details \
     --limit-mm-per-prompt '{"image":100,"video":0}' > "$out/server.log" 2>&1 &
 server=$!

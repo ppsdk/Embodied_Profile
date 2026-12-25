@@ -10,6 +10,7 @@
 #SBATCH --mem=64G
 #SBATCH --gres=gpu:h200:1
 #SBATCH --time=24:00:00
+#SBATCH --job-name=scheduler-behavior
 #SBATCH --output=logs/scheduler_behavior_%x_%j.log
 #SBATCH --error=logs/scheduler_behavior_%x_%j.err
 
@@ -74,7 +75,7 @@ if [[ "$policy" == ngram-4 ]]; then
 fi
 "$engine/vllm" serve "$model" --served-model-name 336labs/Qwen3.5-4B-TurboRUA-RL \
     --host 127.0.0.1 --port "$port" --max-model-len 260096 --max-num-seqs 1 \
-    --gpu-memory-utilization 0.72 --generation-config vllm --reasoning-parser qwen3 \
+    --gpu-memory-utilization 0.88 --generation-config vllm --reasoning-parser qwen3 \
     --mamba-cache-mode align --enable-prefix-caching --enable-prompt-tokens-details \
     --limit-mm-per-prompt '{"image":100,"video":0}' "${extra[@]}" > "$local_out/server.log" 2>&1 &
 server=$!
