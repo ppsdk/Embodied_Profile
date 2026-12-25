@@ -100,6 +100,8 @@ PEAR 上的通用 n-gram 使服务端有效 token 吞吐提高 2.42%，请求墙
 
 DFlash2 的服务端有效 token 吞吐达到原生的 3.69 倍，decode 时间减少 70.49%。12 条请求的墙钟耗时均缩短，合计减少 70.33%。生成 token 数增加 8.86%，峰值显存增加约 10.22 GiB。各对请求生成的内容均有变化，倍率描述的是这批实际输出的汇总吞吐。[PEAR DFlash2 解码汇总](../results/pear_dflash_decode_summary.csv) · [逐请求记录](../results/pear_dflash_decode_requests.csv)
 
+**归因边界**。这个 3.69× 是 PEAR 官方 DFlash2 草稿 checkpoint 与 vLLM `dflash` 实现，在本项目固定输入和单卡环境中的复现实测结果。它不能作为本项目新解码算法带来的增益。当前项目的工程贡献是完成 PEAR 模型、DFlash2 草稿、vLLM 服务和 GPU 监控的集成，建立了可复现的配对协议，并识别出动作分歧问题。
+
 两次 PEAR 原生运行的 12 条输出 token 序列逐条相同。DFlash2 的 12 条动作都可解析，且每条动作的平移指令均有变化。对每个初态取两组回复中 `arm.x/y/z` 的差向量，欧氏长度中位数为 4.93 cm，范围为 2.83–11.31 cm。这里测量的是首轮指令差，实际执行轨迹和任务成功率待闭环验证。vLLM 日志显示草稿模型使用文本输入，未直接接收外部多模态嵌入。动作分歧的原因仍待定位。
 
 下一项应在相同 LIBERO 控制协议上做原生与 DFlash2 的闭环成功率、动作延迟和失败原因配对，重点检查多模态草稿输入和基座 checkpoint 的兼容性。[PEAR 部署说明](https://github.com/mit-han-lab/pear/blob/ee0deca897028af5979226733fbb47ee6135cf7b/examples/models/qwen3_8_27b_pear/deploy/README.md)
