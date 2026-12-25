@@ -44,6 +44,36 @@ slack = deadline - current_time - estimated_remaining_service_time
 
 如果最终只能实现外层请求编排，论文应称为 inference orchestration。如果实现了后端 KV 和阶段级抢占，才使用 inference runtime 或 serving runtime 的强表述。
 
+### 数据和 RL 路线
+
+调度器不需要人工标注数据。现有 800 个 TurboRUA 闭环回合、PEAR 和 TurboRUA 的固定输入解码记录可以作为状态分布和系统成本的种子，但不足以直接训练最终策略。训练数据应通过同一仿真状态的分支 rollout 自动生成。
+
+每个分支状态记录在线可见特征 `s`、候选计算动作 `a`、实际延迟、GPU 时间、显存、动作是否过期、后续成功率和恢复次数。候选动作先限制为原生 decode、DFlash2 的不同草稿长度、n-gram、KV 复用、KV 重算和取消。每个状态运行多个候选分支，得到
+
+```text
+G(s, a) = task_success - λ_latency · normalized_latency
+          - λ_gpu · gpu_time - λ_stale · stale_action
+```
+
+先保留任务成功率约束，再优化延迟和 GPU 成本。这样得到的是自动产生的 value-of-computation 标签，不依赖人工判断。
+
+训练调度器分三个阶段进行，RL 是最终方法，离线分支数据用于初始化和验证。
+
+1. **分支上界**。用所有候选分支的真实结果计算每个状态的最优动作，报告可达到的离线 oracle 上界。
+2. **离线价值模型**。用状态特征和候选动作训练小型 Q 或 value 模型，使用任务和初态留出集检验泛化。线上只选择预测下界安全的动作，其余回退到原生策略。
+3. **受约束 RL**。把调度器放进 LIBERO 环境，用带 action mask 的 PPO 或 actor-critic 优化 `G`，并约束成功率不低于原生策略的预设下界。RL 训练的是小型 scheduler，TurboRUA 和 PEAR 保持冻结。
+
+当前不建议直接对 4B 或 27B RUA 做 RL。TurboRUA 官方 RL 配方使用单个 8×A100 节点，PEAR 官方 LIBERO RL 配方使用 32 个节点。它们可复用环境、rollout 和奖励实现，硬件规模不适合本项目的 3 卡约束。Fast-RUA 的 `rl/` 也提供 LIBERO 上的 GRPO 训练和奖励代码，适合作为环境与奖励接口参考。`verl` 适合作为后续 scheduler policy 的训练后端，但第一阶段用一个本地 PyTorch 小模型更容易隔离系统收益。[TurboRUA RL](https://github.com/Littleor/TurboRUA/tree/main/examples/rl) · [PEAR RL](https://github.com/mit-han-lab/pear/tree/78dd35ea0d22f482785fc0a437306631407d8364/examples/models/qwen3_8_27b_pear/train) · [Fast-RUA RL](https://github.com/roboterax/Fast-RUA/tree/main/rl) · [verl](https://github.com/verl-project/verl)
+当前不建议直接对 4B 或 27B RUA 做 RL。TurboRUA 官方 RL 配方使用单个 8×A100 节点，PEAR 官方 LIBERO RL 配方使用 32 个节点。它们可复用环境、rollout 和奖励实现，硬件规模不适合本项目的 3 卡约束。Fast-RUA 的 `rl/` 也提供 LIBERO 上的 GRPO 训练和奖励代码，适合作为环境与奖励接口参考。调度器本身使用小型离散策略，优先采用 [Stable-Baselines3 PPO](https://github.com/DLR-RM/stable-baselines3) 或本地 PyTorch actor-critic。`verl` 适合作为后续 scheduler policy 的训练后端，但第一阶段用小型策略网络更容易隔离系统收益。[TurboRUA RL](https://github.com/Littleor/TurboRUA/tree/main/examples/rl) · [PEAR RL](https://github.com/mit-han-lab/pear/tree/78dd35ea0d22f482785fc0a437306631407d8364/examples/models/qwen3_8_27b_pear/train) · [Fast-RUA RL](https://github.com/roboterax/Fast-RUA/tree/main/rl) · [verl](https://github.com/verl-project/verl)
+
+### RL 调度器的 MDP 定义
+
+一个 LIBERO 回合对应一个 episode。每次模型请求开始时是一个 decision point。状态包含运行时可见的 observation age、deadline slack、prompt 长度、已生成 token、最近接受长度、验证耗时、KV 命中率、显存水位、GPU 利用率和队列等待时间。第一版把动作空间限制为少量可部署组合，例如 native、DFlash2-4、DFlash2-7、ngram-4 和 native-with-prefix-cache。动作掩码根据模型适配器和显存预算屏蔽不可用组合。
+
+每个动作执行一次真实后端请求并推进冻结的 LIBERO 环境。即时奖励惩罚超出 freshness budget 的延迟、GPU 时间、无效 token、过期动作和回退。回合结束时给任务成功奖励。成功约束通过拉格朗日乘子或显式 success barrier 实现，防止策略用放弃动作换取低延迟。
+
+第一版先做请求级自适应。当前解析器要求完整 fenced JSON，HTTP 后端也不能可靠地从中途 token 恢复，因此 token 级提前结束暂时不进入动作空间。请求级调度已经能验证 backend、草稿长度、KV 和截止期的联合效果。后续若 vLLM 支持可恢复的生成检查点，再扩展 `continue-k`、`commit-and-refresh` 和 token 级取消。
+
 现有通用 LLM serving 通常围绕吞吐、平均请求延迟和连续批处理组织。具身闭环还需要处理四个系统约束。
 
 1. **动作截止期**。每个观测对应一个动作新鲜度窗口，过期结果不能继续执行。
