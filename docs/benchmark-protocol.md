@@ -63,6 +63,24 @@ python scripts/summarize-decode.py --candidate-mode dflash \
 
 主要指标为成功率、动作就绪 P50/P95/P99、完整回合耗时、GPU 时间、deadline miss、过期动作率、回退率、GPU 利用率和峰值显存。所有闭环结果使用相同初态配对，报告 Wilson 区间和配对 bootstrap 区间。系统压力测试报告中位数、P95、P99，并固定随机种子和 trace。
 
+## 调度器数据集与回放
+
+当前阶段先构建可审计的数据集，不训练 CQL。构建器把闭环 episode JSON 转成原生 action 的 transition，并把固定输入 decode CSV 作为同状态的 backend outcome 补充。它不会把反事实成功率写入固定输入行，`task_success` 和 `reward` 在这类行中保持 `null`。同一 `input_hash` 的 native 与 DFlash2 行共享 `state_key`，因此 coverage 摘要中的 `same_state_multi_action` 是实际可用的多行为覆盖量。
+
+```bash
+/DATA/disk0/$USER/miniconda3/bin/python scripts/build-scheduler-dataset.py \
+  --episodes /DATA/sync/$USER/Embodied_Profile/bench/libero400_3gpu \
+  --decode-csv native=results/pear_decode_requests.csv \
+  --decode-csv dflash=results/pear_dflash_decode_requests.csv \
+  --out /tmp/scheduler-dataset.jsonl
+/DATA/disk0/$USER/miniconda3/bin/python scripts/replay-scheduler.py \
+  /tmp/scheduler-dataset.jsonl --json
+```
+
+schema version 2 的每行包含 `state`、`action`、`next_state_key`、`done`、`task_success`、`reward`、`observed_outcome` 和 `outcome`。`state` 只允许决策时可见的特征，例如模型、suite、prompt 长度、历史长度、freshness budget、版本有效性和后端可用性。动作完成后才能知道的 `output_tokens`、`action_ready_s`、`model_request_s`、decode/GPU 时间和显存全部位于 `outcome`，避免把结果泄漏到离线策略输入。replay 工具仍接受 schema version 1 作为旧数据的兼容读取路径。
+
+构建器输出的 coverage 必须在进入 CQL 前检查。`same_state_multi_action` 过低时只能做行为策略或 contextual bandit 分析，不能宣称已有足够的长期 offline RL coverage。固定输入 decode 行的 `observed_outcome` 为 false，不能用于闭环成功率统计。
+
 ---
 
 # 历史协议 · Direct Action RUA 调度
