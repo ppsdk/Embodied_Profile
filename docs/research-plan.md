@@ -8,6 +8,42 @@
 
 研究重点是系统架构和调度策略。模型权重、动作语义、训练数据和任务策略保持固定。TurboRUA 与 PEAR 作为两个模型适配器，用来检验运行时是否跨模型有效。
 
+### 论文定位
+
+建议使用 **Deadline-Aware Adaptive Inference for Long-Reasoning Embodied Agents** 作为工作定位。deadline-aware 是调度条件，不能单独承担创新主张。论文的中心方法应是一个状态条件的计算分配器，它估计继续解码、投机验证、复用 KV、等待新观测和直接提交动作的边际收益，在动作新鲜度约束下选择下一项计算。
+
+ICML 版本需要突出可泛化的决策方法。调度器读取冻结模型的运行时特征和系统状态，预测额外计算对闭环结果的价值，并在给定延迟预算下选择计算动作。这个小模型可以使用离线配对轨迹训练，配对分支来自同一观测下的短预算、长预算、不同草稿长度和不同 KV 策略。训练目标同时包含任务结果和实际计算成本。模型权重保持冻结，调度器才是学习对象。
+
+MLSys 版本需要突出 runtime 实现。调度器通过 vLLM 或兼容后端的接口控制请求优先级、草稿长度、KV 命中、取消和恢复。系统结果必须单独报告排队、prefill、decode、验证、KV 搬运和无效计算，避免把模型本身的吞吐提升误记为 runtime 收益。
+
+两种投稿定位共用一条主张。**在长推理具身闭环中，按动作新鲜度预算分配计算，比固定 token 预算、固定草稿长度和固定请求顺序更有效。** ICML 的主要证据是调度器的学习目标、留出任务泛化和消融。MLSys 的主要证据是端到端延迟、GPU 资源效率、过期请求和跨模型迁移。
+
+### deadline 的定义
+
+当前 LIBERO 同步环境会等待模型返回，天然控制截止期尚未暴露。第一版应把 deadline 定义为可测的动作新鲜度预算
+
+```text
+deadline = observation_timestamp + freshness_budget
+slack = deadline - current_time - estimated_remaining_service_time
+```
+
+`freshness_budget` 需要来自真实控制周期、硬件在环测量或预先声明的预算扫描。只有在预算来源和校准方式写清楚后，论文才使用 deadline-aware 这个表述。没有物理控制周期时，使用 latency-budget-aware 或 observation-freshness-aware 更准确。
+
+调度器的状态至少包含 observation age、slack、已生成 token、动作字段完整度、候选动作跨检查点一致性、最近接受长度、验证耗时、KV 命中率、显存水位和队列等待时间。调度动作包括继续生成、切换原生 decode、改变草稿长度、复用或重算 KV、提交动作、取消后台请求和等待新观测。
+
+### 最小可实现版本
+
+第一版不修改模型，也不立即实现复杂的 GPU 内核。实现顺序如下。
+
+1. 在现有服务外层加入 request metadata、观测版本、freshness budget、slack 和统一事件 trace。
+2. 将原生 decode、DFlash2、不同草稿长度和取消请求封装为相同的 backend action。
+3. 先实现一个透明的 slack-aware 规则调度器，用来测量各阶段的成本和失败边界。
+4. 从同一状态的配对分支收集调度数据，训练轻量 value-of-computation 预测器。
+5. 将预测器接入调度器，保留规则策略、固定预算和固定草稿长度作为对照。
+6. 最后再做 vLLM 内部的 KV 复用、阶段级抢占和失效尾部回收。
+
+如果最终只能实现外层请求编排，论文应称为 inference orchestration。如果实现了后端 KV 和阶段级抢占，才使用 inference runtime 或 serving runtime 的强表述。
+
 现有通用 LLM serving 通常围绕吞吐、平均请求延迟和连续批处理组织。具身闭环还需要处理四个系统约束。
 
 1. **动作截止期**。每个观测对应一个动作新鲜度窗口，过期结果不能继续执行。
