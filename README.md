@@ -1,11 +1,11 @@
 # Embodied Profile
 
-当前研究**机器人直接动作模型的长推理解码加速**。以 TurboRUA 4B 和 PEAR 27B 为双模型验证对象，在相同 LIBERO 观测上比较原生与投机解码，检查推理 token 占比、验证成本、实际吞吐、动作一致性和显存。闭环目标是在保持任务成功率的条件下降低观测到动作就绪的 P95 延迟。
+当前研究**面向具身闭环的长推理解码运行时**，重点是截止期调度、投机验证、版本化 KV 缓存和过期请求取消。以 TurboRUA 4B 和 PEAR 27B 为双模型适配对象，在相同 LIBERO 观测和控制协议上测量动作就绪延迟、GPU 利用率、显存、无效计算和任务成功率。模型权重与动作策略保持固定，目标是用基础设施优化降低闭环推理的端到端 P95 延迟。
 
 | 入口 | 内容 |
 | --- | --- |
 | [TurboRUA 闭环实验结果](docs/experimental-results.md) | LIBERO400 同初态配对，Serial-Full 成功 277/400，Serial-Window 成功 273/400。包含动作就绪延迟、停止原因和 40 初态精度对照 |
-| [长推理解码研究计划](docs/research-plan.md) | 双模型可行性、固定观测对照和闭环验证 |
+| [长推理解码运行时计划](docs/research-plan.md) | 截止期调度、投机解码、KV 状态管理和闭环验证 |
 | [双模型解码协议](docs/benchmark-protocol.md) | 实验配置、运行命令和判定标准 |
 | [Linux 单机运行说明](docs/cloud-run.md) | 在一台云服务器上自托管模型、运行仿真与首组对照 |
 | [研究文献](literature-local/README.md) | 多 RUA Direct Action、框架源码与相邻工作 |
