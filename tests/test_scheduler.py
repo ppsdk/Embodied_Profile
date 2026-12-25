@@ -108,6 +108,29 @@ class SchedulerDatasetTest(unittest.TestCase):
         self.assertNotIn("output_tokens", rows[0]["state"])
         self.assertEqual(rows[0]["outcome"]["output_tokens"], 3)
 
+    def test_episode_rows_align_same_physical_state_across_behavior_policies(self):
+        builder = load_script("build-scheduler-dataset.py")
+        base = {
+            "config": {"model": "pear", "suite": "libero_goal", "task_id": 2,
+                       "trial_id": 7, "context": "full"},
+            "success": True,
+            "events": [{"event": "turn", "prompt_count": 10, "output_tokens": 3,
+                        "observation_to_action_ready_s": 1.0, "model_request_s": 0.8}],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            reports = []
+            for episode_id, policy in (("native-episode", "native"), ("ngram-episode", "ngram-4")):
+                report = {**base, "episode_id": episode_id,
+                          "config": {**base["config"], "behavior_policy": policy}}
+                path = root / f"{episode_id}.json"
+                path.write_text(json.dumps(report), encoding="utf-8")
+                reports.append(builder.episode_rows(path, 30.0)[0])
+        self.assertEqual(reports[0]["state_key"], reports[1]["state_key"])
+        self.assertEqual(reports[0]["action"], "native+kv-recompute")
+        self.assertEqual(reports[1]["action"], "ngram-4+kv-recompute")
+        self.assertEqual(reports[0]["split"], reports[1]["split"])
+
     def test_decode_rows_share_state_key_for_matching_fixed_input(self):
         builder = load_script("build-scheduler-dataset.py")
         fields = ["model", "run", "stratum", "input_hash", "input_tokens", "tokens",
@@ -179,6 +202,28 @@ class SchedulerReplayTest(unittest.TestCase):
         self.assertEqual(summary["same_state_multi_action"], 1)
         self.assertEqual(summary["observed_outcome_rows"], 1)
         self.assertEqual(summary["output_tokens"]["n"], 2)
+
+
+class SchedulerBaselineAnalysisTest(unittest.TestCase):
+    def test_oracle_and_bandit_are_support_matched(self):
+        analysis = load_script("evaluate-scheduler-baselines.py")
+        rows = [
+            {"schema_version": 2, "state_key": "s1", "episode_id": "e1", "step": 0,
+             "split": "test", "source": "closed_loop_trace", "action": "native+kv-recompute",
+             "state": {"suite": "libero_goal", "prompt_tokens": 100, "freshness_budget_s": 10},
+             "outcome": {"action_ready_s": 4.0, "freshness_budget_s": 10},
+             "task_success": True, "observed_outcome": True},
+            {"schema_version": 2, "state_key": "s1", "episode_id": "e1", "step": 0,
+             "split": "test", "source": "closed_loop_trace", "action": "ngram-4+kv-recompute",
+             "state": {"suite": "libero_goal", "prompt_tokens": 100, "freshness_budget_s": 10},
+             "outcome": {"action_ready_s": 1.0, "freshness_budget_s": 10},
+             "task_success": True, "observed_outcome": True},
+        ]
+        result = analysis.evaluate(rows, train_split="train", eval_split="test")
+        self.assertEqual(result["coverage"]["same_state_multi_action"], 1)
+        self.assertEqual(result["oracle"]["selected_actions"], {"ngram-4+kv-recompute": 1})
+        self.assertEqual(result["bandit"]["support_matched_states"], 1)
+        self.assertLess(result["oracle"]["mean_action_ready_s"], result["native"]["mean_action_ready_s"])
 
 
 if __name__ == "__main__":

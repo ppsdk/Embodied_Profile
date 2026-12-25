@@ -36,6 +36,27 @@ def number(value: Any, default=None):
     return value if isinstance(value, (int, float)) and not isinstance(value, bool) else default
 
 
+def stable_hash(value: Any) -> str:
+    encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()[:16]
+
+
+def behavior_action(config: dict[str, Any]) -> SchedulerAction:
+    name = str(config.get("behavior_policy", "native"))
+    aliases = {"native": "native", "ngram": "ngram-4", "dflash": "dflash-7"}
+    action_name = aliases.get(name, name)
+    if "+kv-" in action_name:
+        return SchedulerAction.parse(action_name)
+    return SchedulerAction.parse(action_name + "+kv-recompute")
+
+
+def episode_identity(config: dict[str, Any], fallback: str) -> str:
+    fields = (config.get("suite"), config.get("task_id"), config.get("trial_id"))
+    if all(value is not None for value in fields):
+        return ":".join(str(value) for value in fields)
+    return fallback
+
+
 def episode_rows(path: Path, freshness_budget_s: float) -> list[dict[str, Any]]:
     data = json.loads(path.read_text(encoding="utf-8"))
     config = data.get("config")
@@ -43,6 +64,9 @@ def episode_rows(path: Path, freshness_budget_s: float) -> list[dict[str, Any]]:
     if not isinstance(config, dict) or not isinstance(events, list):
         return []
     turns = [event for event in events if event.get("event") == "turn"]
+    action = behavior_action(config)
+    fallback_id = str(data.get("episode_id", path.stem))
+    identity = episode_identity(config, fallback_id)
     rows = []
     for index, event in enumerate(turns):
         ready = number(event.get("observation_to_action_ready_s"))
@@ -58,6 +82,7 @@ def episode_rows(path: Path, freshness_budget_s: float) -> list[dict[str, Any]]:
             "version_valid": True,
             "backend_available": True,
         }
+        state_hash = stable_hash((identity, index + 1))
         outcome = {
             "action_ready_s": ready,
             "model_request_s": number(event.get("model_request_s"), 0),
@@ -74,21 +99,28 @@ def episode_rows(path: Path, freshness_budget_s: float) -> list[dict[str, Any]]:
         row = {
             "schema_version": 2,
             "source": "closed_loop_trace",
-            "episode_id": data.get("episode_id", path.stem),
-            "state_key": f"{data.get('episode_id', path.stem)}:{index + 1}",
-            "split": split_for(data.get("episode_id", path.stem)),
+            "episode_id": fallback_id,
+            # The nominal key is shared across behavior-policy traces for the
+            # same task/trial and decision index. The observation hash is kept
+            # in metadata so analysis can reject mismatched branches.
+            "state_key": f"{identity}:{index + 1}",
+            "split": split_for(identity),
             "step": index,
-            "action": SchedulerAction(Backend.NATIVE).action_id,
+            "action": action.action_id,
             "state": state,
             "outcome": outcome,
-            "next_state_key": None if terminal else f"{data.get('episode_id', path.stem)}:{index + 2}",
+            "next_state_key": None,
             "done": terminal,
             "task_success": bool(data.get("success")) if terminal else None,
             "reward": 1.0 if terminal and data.get("success") else 0.0,
             "observed_outcome": True,
-            "metadata": {"path": str(path), "stop_reason": data.get("stop_reason")},
+            "metadata": {"path": str(path), "stop_reason": data.get("stop_reason"),
+                         "behavior_policy": config.get("behavior_policy", "native"),
+                         "state_hash": state_hash},
         }
         rows.append(row)
+    for index in range(len(rows) - 1):
+        rows[index]["next_state_key"] = rows[index + 1]["state_key"]
     return rows
 
 

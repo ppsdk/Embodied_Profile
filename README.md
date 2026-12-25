@@ -8,6 +8,7 @@
 | [长推理解码运行时计划](docs/research-plan.md) | 截止期调度、投机解码、KV 状态管理和闭环验证 |
 | [双模型解码协议](docs/benchmark-protocol.md) | 实验配置、运行命令和判定标准 |
 | [调度器数据集工具](docs/benchmark-protocol.md#调度器数据集与回放) | 从闭环轨迹和固定输入解码日志构建可审计的 offline scheduler JSONL |
+| [Bandit/Oracle 分析](docs/benchmark-protocol.md#contextual-bandit-与离线-oracle) | 在支持匹配的状态上比较行为策略、contextual bandit 和离线 oracle |
 | [Linux 单机运行说明](docs/cloud-run.md) | 在一台云服务器上自托管模型、运行仿真与首组对照 |
 | [研究文献](literature-local/README.md) | 多 RUA Direct Action、框架源码与相邻工作 |
 | [历史归档](archive/vla/README.md) | 原 VLA 主稿、双语阅读页、原型和 45 篇文献 |

@@ -54,6 +54,8 @@ def main():
     parser.add_argument("--endpoint", default="http://127.0.0.1:8000/v1")
     parser.add_argument("--model", default=MODEL, help="model id exposed by the server")
     parser.add_argument("--context", choices=("full", "window"), default="window")
+    parser.add_argument("--behavior-policy", default="native",
+                        help="label the behavior policy used to produce this trace")
     parser.add_argument("--trace", type=Path, help="write a frozen episode as JSONL, including images")
     parser.add_argument("--gpu-uuid", help="sample this GPU via NVML at 100 ms intervals during tracing")
     parser.add_argument("--model-revision", help="deployed checkpoint revision for the run record")
@@ -98,6 +100,7 @@ def main():
     episode_id = uuid4().hex
     config = {"suite": args.suite, "task_id": args.task_id, "trial_id": args.trial_id,
               "model": args.model, "context": args.context, "seed": args.seed,
+              "behavior_policy": args.behavior_policy,
               "temperature": args.temperature, "top_p": args.top_p, "max_calls": args.max_calls,
               "max_tokens": args.max_tokens, "request_timeout_s": args.request_timeout_s,
               "model_revision": args.model_revision, "chat_template_revision": args.chat_template_revision,

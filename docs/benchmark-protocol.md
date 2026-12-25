@@ -81,6 +81,30 @@ schema version 2 的每行包含 `state`、`action`、`next_state_key`、`done`�
 
 构建器输出的 coverage 必须在进入 CQL 前检查。`same_state_multi_action` 过低时只能做行为策略或 contextual bandit 分析，不能宣称已有足够的长期 offline RL coverage。固定输入 decode 行的 `observed_outcome` 为 false，不能用于闭环成功率统计。
 
+### Contextual bandit 与离线 oracle
+
+多行为轨迹由同一 LIBERO-40 development panel 在相同 checkpoint、任务、初态和采样种子下分别运行 `native` 与 `ngram-4`。每条 trace 在 `config.behavior_policy` 中记录行为策略，builder 用 `suite:task_id:trial_id:decision_index` 对齐状态。该对齐适合论文中的 first-pass coverage study，尚未实现动作改变后自动重规划的完整分支树。
+
+```bash
+/DATA/disk0/$USER/miniconda3/bin/python scripts/evaluate-scheduler-baselines.py \
+  results/scheduler-dataset.jsonl \
+  --train-split train --eval-split test \
+  --out results/scheduler-baselines.json
+```
+
+分析脚本报告三类结果。Native 是固定行为策略基线。Contextual bandit 在训练 split 上按离散状态上下文估计 action utility，并且只在测试状态实际观测到所选 action 时计入 support-matched 结果。Offline oracle 逐状态选择已观测 utility 最高的 action，因此只代表 observed-outcome 上界，不能作为可部署策略。`same_state_multi_action`、`support_fraction` 和 `unsupported_states` 必须与收益一起报告。
+
+utility 默认使用 `10 × terminal_success - normalized_latency`。这只是 coverage 分析的统一标尺，不是最终 CQL reward。若 oracle 相对 Native 没有稳定上界，或 bandit 已达到 oracle，停止扩展 CQL，收窄为规则/状态条件路由问题。只有在多 action coverage 足够、oracle 有上界且 bandit 留出表现低于 oracle 时，才进入 CQL。
+
+多行为采集使用单张 GPU 的 Slurm 作业，最多同时运行一张卡。提交前需确认用户已有作业不会使总 GPU 超过 3 张。
+
+```bash
+tar -cf /DATA/sync/$USER/Embodied_Profile/stage/scheduler-behavior-project.tar \
+  rua_runtime scripts/run-libero.sh scripts/scheduler-behavior.sbatch configs/subset_40.json
+sbatch scripts/scheduler-behavior.sbatch native
+sbatch scripts/scheduler-behavior.sbatch ngram-4
+```
+
 ---
 
 # 历史协议 · Direct Action RUA 调度
