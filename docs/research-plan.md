@@ -192,6 +192,24 @@ TurboRUA 使用原生解码和通用 n-gram 作为对照。PEAR 使用原生解�
 - PEAR 的 DFlash2 固定输入吞吐达到原生的 3.69 倍，单卡 GPU 利用率约 98.61%，峰值显存从 89.07 GiB 增至 99.28 GiB。该收益来自 PEAR 官方草稿 checkpoint 与 vLLM 实现，项目贡献是部署、配对测量和动作分歧诊断。DFlash2 的闭环收益仍待验证。[解码结果](experimental-results.md#长推理解码可行性首测)
 - TurboRUA 上的通用 n-gram 吞吐低于原生，动作解析率从 12/12 降到 8/12。投机策略需要目标模型适配、验证开销控制和动作级闭环验收。[双模型协议](benchmark-protocol.md)
 
+### 实现前分析门槛
+
+2026-12-25 的 CPU 分析读取了 LIBERO400 的 800 个闭环回合和 15,864 个有效动作事件。输出 token 的 P50/P95 为 470/7,741，1,843 个动作超过 4,096 token。长输出占全部输出 token 的比例在 LIBERO-10、Goal、Object、Spatial 中分别为 63.3%、72.5%、48.2% 和 43.2%。Full 与 Window 的成功率为 69.25% 和 68.25%，说明长尾确实存在，但官方窗口没有带来成功率或 P95 的稳定改善。
+
+这批数据足以证明需要处理长尾，不能直接训练 offline CQL。已有闭环轨迹每个状态只执行了一个原生策略，固定输入解码实验只有 12 个状态拥有 native 与候选后端配对，而且 PEAR DFlash2 尚未有闭环结果。因此当前没有足够的 action coverage，也不能从现有日志识别状态条件的 backend 最优动作或长期 RL 价值。
+
+**分析结论。** 先不实现 CQL policy，也不启动大规模闭环 GPU 作业。第一件实现工作是 `scheduler-dataset` 和 `trace-replay` 两个基础组件。它们在同一初态、同一观测版本和同一动作历史下采集 native、DFlash2 多草稿长度、n-gram、slack heuristic 和合法随机动作的完整分支，记录 runtime cost、动作版本、下一状态和终局结果。随后用 contextual bandit 与离线 oracle 做第一轮分析。只有当不同状态的最优动作存在稳定差异，并且 oracle 相对固定策略有可观上界，才实现 CQL scheduler。
+
+实现顺序固定为：
+
+1. 统一 scheduler action schema、rule shield 和事件 trace。
+2. 在现有固定输入协议上生成多行为策略数据，先完成 TurboRUA，再抽样 PEAR。
+3. 用 trace replay 检查队列、freshness budget、GPU 时间和显存成本的可重复性。
+4. 运行 contextual bandit、offline oracle 和数据覆盖分析。
+5. 通过门槛后再训练 CQL，并在 ID、OOD 和 trace-driven serving 三层负载上比较。
+
+这个顺序避免把一个尚未证明有长期决策价值的问题直接包装成 RL 方法。当前分析未启动 GPU 作业，也没有修改模型权重。
+
 ## 首个系统实验
 
 先在固定输入上验证运行时开销，再进入 LIBERO 闭环。所有 GPU 作业合计最多使用 3 张卡。
