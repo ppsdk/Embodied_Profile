@@ -45,6 +45,24 @@ python scripts/summarize-decode.py --candidate-mode dflash \
   --out results
 ```
 
+## 论文主线评测 · Rule shield + Offline CQL Scheduler
+
+上面的 12 条固定输入只用于后端可行性和显存预算预检，不能作为论文主结果。主线方法在每个模型请求开始时选择合法的 backend 和 runtime 组合。规则层屏蔽版本失效、显存不足、不可满足 freshness budget 和后端不可用的动作。离线 CQL scheduler 只在剩余动作中选择，TurboRUA 和 PEAR 权重保持冻结。
+
+训练数据由多行为策略自动采集，包括 native、不同 DFlash2 草稿长度、n-gram、slack heuristic、随机合法动作和 prefix-cache。按任务和初态划分训练、验证和测试，同一初态的不同策略轨迹必须处于同一分区。完整轨迹记录动作就绪延迟、GPU 时间、显存、接受长度、过期动作、回退和后续任务结果。
+
+论文主结果需要覆盖三个负载层面。
+
+| 层面 | 数据或负载 | 模型 | 作用 |
+| --- | --- | --- | --- |
+| 具身闭环 ID | LIBERO400 四个 suite | TurboRUA、PEAR | 训练分布内闭环收益 |
+| 具身闭环 OOD | LIBERO-Plus、LIBERO-Para | 优先 PEAR，随后 TurboRUA | 扰动和未见状态迁移 |
+| 系统压力 | 从真实闭环轨迹生成的 trace replay，扫描到达间隔、并发、上下文长度和 freshness budget | 两个模型后端 | serving 延迟与 GPU 资源效率 |
+
+主比较至少包含 Native、固定 DFlash2、固定 heuristic、行为克隆、contextual bandit、IQL、CQL、Rule+CQL 和离线 oracle。Online PPO 作为仿真中的样本效率对照。Rule-only、CQL-without-shield 和 Rule+CQL 需要同时出现，用于分离规则约束与离线 RL 的作用。
+
+主要指标为成功率、动作就绪 P50/P95/P99、完整回合耗时、GPU 时间、deadline miss、过期动作率、回退率、GPU 利用率和峰值显存。所有闭环结果使用相同初态配对，报告 Wilson 区间和配对 bootstrap 区间。系统压力测试报告中位数、P95、P99，并固定随机种子和 trace。
+
 ---
 
 # 历史协议 · Direct Action RUA 调度

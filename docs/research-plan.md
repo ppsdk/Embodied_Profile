@@ -65,27 +65,66 @@ G(s, a) = task_success - λ_latency · normalized_latency
 
 当前不建议直接对 4B 或 27B RUA 做 RL。TurboRUA 官方 RL 配方使用单个 8×A100 节点，PEAR 官方 LIBERO RL 配方使用 32 个节点。它们可复用环境、rollout 和奖励实现，硬件规模不适合本项目的 3 卡约束。Fast-RUA 的 `rl/` 也提供 LIBERO 上的 GRPO 训练和奖励代码，适合作为环境与奖励接口参考。调度器本身使用小型离散策略，优先采用 [Stable-Baselines3 PPO](https://github.com/DLR-RM/stable-baselines3) 或本地 PyTorch actor-critic。`verl` 适合作为后续 scheduler policy 的训练后端，但第一阶段用小型策略网络更容易隔离系统收益。[TurboRUA RL](https://github.com/Littleor/TurboRUA/tree/main/examples/rl) · [PEAR RL](https://github.com/mit-han-lab/pear/tree/78dd35ea0d22f482785fc0a437306631407d8364/examples/models/qwen3_8_27b_pear/train) · [Fast-RUA RL](https://github.com/roboterax/Fast-RUA/tree/main/rl) · [verl](https://github.com/verl-project/verl)
 
-### 离线 RL 的选择与数据覆盖
+### Rule shield 加离线 RL
 
-建议最终采用**带动作掩码和安全约束的 Conservative Q-Learning（CQL）调度器**。动作空间是离散的 backend 和 runtime 组合，CQL 能压低数据集没有覆盖的动作价值，适合先离线训练再部署。IQL 作为第二种离线 RL 对照，行为克隆和 contextual bandit 作为更简单的学习基线。调度器不是为了提出新的 CQL 算法，论文贡献应放在具身状态、动作新鲜度约束和 runtime 机制。
+最终方法采用 **rule shield + Conservative Q-Learning（CQL）scheduler**。两者职责固定。
 
-现有日志不能直接训练离线 RL。它们主要是 native、n-gram 和 DFlash2 的固定策略记录，缺少同一状态下足够的动作覆盖。数据集需要由冻结模型和 LIBERO 自动生成。对每个训练初态运行一组行为策略，包括 native、固定 DFlash2 草稿长度、多个草稿长度、slack heuristic、随机合法动作和 prefix-cache 策略。保存完整调度轨迹，而不是只保存成功轨迹。训练、验证和测试按任务与初态分割，不能把同一初态的不同策略分到不同集合。
+1. **Rule shield** 负责可行性和安全边界。它屏蔽显存不足、模型或观测版本失效、预计无法满足 freshness budget、后端不可用和动作格式不完整的候选。新观测到达时，它取消旧版本请求并强制前台请求获得优先级。
+2. **Offline CQL scheduler** 只在合法候选中选择长期收益最高的计算动作。CQL 的保守项压低离线数据没有覆盖的动作价值，避免调度器因为估计偏差偏好未测配置。
+3. **Runtime executor** 执行 backend、草稿长度、KV 策略和取消操作，记录每一阶段真实成本。TurboRUA 和 PEAR 作为冻结模型适配器。
 
-首版不需要指数级的状态分支。每个初态运行 4–6 个行为策略已经可以覆盖主要动作。若要获得同状态反事实标签，再对少量决策点保存仿真器快照，运行可选动作后恢复。这个子集用于估计离线 oracle 上界和检查 Q 值偏差，完整数据集仍以多行为策略轨迹为主。
+调度动作是离散的 backend 和 runtime 组合，例如 `native`、`dflash-4`、`dflash-7`、`ngram-4`、`native-prefix-cache` 和 `recompute`。动作掩码随模型、显存预算和当前版本变化。策略输出被 rule shield 再检查一次，任何不合法动作都回退到 native。
 
-### 完整论文故事
+现有日志不能直接训练离线 RL。它们主要覆盖 native、n-gram 和 DFlash2 固定策略，缺少同一状态下足够的动作覆盖。数据集需要由冻结模型和仿真器自动生成。对每个训练初态运行 4–6 个行为策略，包括 native、多个 DFlash2 草稿长度、n-gram、slack heuristic、随机合法动作和 prefix-cache。保存成功与失败的完整轨迹，以及每个 decision point 的 `state, action, cost, next_state, done`。
 
-1. 固定策略和固定草稿长度在不同控制状态下产生相反的延迟与成功率权衡。
-2. 具身推理运行时把 backend 选择建模为带动作新鲜度约束的 MDP。
-3. 通过多行为策略生成覆盖充分的离线调度数据，CQL 学习长期闭环收益，而不是拟合某一个固定策略。
-4. 安全层屏蔽显存不足、版本失效、截止期不可满足和非法动作，RL 只负责合法候选之间的选择。
-5. 在未见任务、未见初态和第二个 RUA 上验证跨模型迁移，并用真实 GPU 端到端指标验收。
+同一初态的不同行为策略必须放在同一数据分区，避免轨迹泄漏。训练、验证和测试按任务、任务族和初态拆分。少量决策点可以保存仿真器快照，运行所有合法动作后恢复，用于计算离线 oracle 和检查 Q 值偏差。完整数据集不依赖每个状态的全动作枚举。
 
-最小主结果表应包含 Native、固定 heuristic、行为克隆、contextual bandit、IQL、CQL、在线 PPO 和离线 oracle。在线 PPO 只在仿真中作为样本效率对照，不作为部署必需条件。主指标是成功率、动作就绪 P95、完整回合耗时、GPU 时间、过期动作率和峰值显存。所有方法使用相同初态配对，报告 Wilson 区间和配对 bootstrap 区间。
+调度器的训练流程如下。
 
-最重要的消融包括去掉 freshness/slack 特征、去掉系统成本特征、去掉安全掩码、去掉保守项、只允许固定草稿长度、只允许 backend 选择，以及只在 TurboRUA 上训练后直接迁移 PEAR。若 CQL 不能超过 contextual bandit，论文应去掉“长期 offline RL”主张，改写为状态条件的 contextual scheduling。若 offline CQL 只在训练分布有效，不能声称泛化。
+1. 用多行为策略轨迹训练行为策略估计器和 CQL Q 网络。
+2. 在验证集用成功率约束选择成本权重。测试集不再调权重。
+3. 用 masked argmax 或 masked soft policy 选择动作，rule shield 负责最后的安全检查。
+4. 在冻结模型的真实闭环上部署，记录所有系统成本和任务结果。
 
-直接可参考的工作包括 Offline-LD，它在 job-shop dispatch 中使用 CQL、离散动作掩码和离线调度数据；OREO，它把 offline RL 用于 LLM 多步推理并在 ALFWorld 上验证；SOCD，它研究延迟约束下的离线资源调度和拉格朗日约束；Learned Best-Effort LLM Serving，它用 RL 学习服务质量路由；以及 Hard and Soft Real-Time DNN Inference Scheduling，它把 RL 调度器与确定性安全运行时分开。它们分别提供离线调度、推理决策、时延约束、LLM serving 和安全层的参考，不能直接当作本项目的等价方法。[Offline-LD](https://arxiv.org/abs/2409.10589) · [OREO](https://arxiv.org/abs/2412.16145) · [SOCD](https://arxiv.org/abs/2501.12942) · [Learned Best-Effort LLM Serving](https://arxiv.org/abs/2401.07886) · [Hard and Soft Real-Time DNN Scheduling](https://arxiv.org/abs/2610.29503)
+奖励采用成功率约束下的成本最小化。
+
+```text
+cost = λ_latency · normalized_action_ready_latency
+     + λ_gpu · gpu_time
+     + λ_stale · stale_action
+     + λ_fallback · fallback
+utility = task_success - cost
+```
+
+最终验收不依赖单一 reward。测试集要求成功率的 Wilson 区间下界不低于 Native 预先设定的容差，再比较动作就绪 P95、完整回合耗时和 GPU 时间。
+
+### 完整论文故事和评测矩阵
+
+论文的因果链固定为五步。
+
+1. 固定 token 预算、固定草稿长度和固定请求顺序在不同状态下有相反的延迟与成功率权衡。
+2. 具身推理运行时可以表示为带 freshness constraint 的序列决策问题。
+3. Rule shield 将系统安全边界从策略学习中分离，离线 CQL 只学习合法动作之间的长期计算分配。
+4. 多行为策略轨迹提供 action coverage，CQL 通过保守价值估计避免离线分布外动作。
+5. 统一 runtime 在多个具身数据集、两个 RUA 和 trace-driven serving 负载上降低延迟，成功率和动作新鲜度保持稳定。
+
+评测不能只使用一个 LIBERO 数字。主结果分为三个层面。
+
+| 层面 | 负载 | 主要回答的问题 | 主要指标 |
+| --- | --- | --- | --- |
+| 具身闭环 ID | LIBERO400，覆盖 Spatial、Object、Goal 和 LIBERO-10 | 方法是否在训练分布内降低闭环延迟 | 成功率、动作就绪 P95、回合耗时、过期动作 |
+| 具身闭环 OOD | LIBERO-Plus 和 LIBERO-Para，按任务族留出 | 方法是否适应相机扰动、指令改写和未见状态 | 成功率差、P95、回退率、动作新鲜度 |
+| 系统压力 | 从闭环轨迹生成的 trace replay，扫描并发、到达间隔、上下文长度和 freshness budget | 方法是否真正优化 serving，而不是只适应某个任务 | deadline miss、队列延迟、GPU 时间、利用率、显存、吞吐 |
+
+PEAR 适配器优先覆盖 LIBERO、LIBERO-Plus 和 trace replay。TurboRUA 先覆盖 LIBERO400 与 LIBERO-Plus，再进行同一调度器的跨模型迁移。若 RoboDojo 的 PEAR 环境能在 3 卡限制内稳定运行，将作为第四个具身负载。它用于验证跨环境迁移，不改变前三个主结果的分母。
+
+主比较表包含 Native、固定 DFlash2、固定 heuristic、行为克隆、contextual bandit、IQL、CQL、Rule+CQL 和离线 oracle。Online PPO 只作为仿真样本效率对照，报告相同环境交互预算下的结果。Rule+CQL 是主方法，CQL without shield、Rule without learning 和 BC 说明各组件的独立贡献。
+
+所有方法使用相同初态、相同模型、相同提示、相同采样和相同 GPU 预算。闭环结果按初态配对计算成功率差和 latency 差，报告 Wilson 区间与配对 bootstrap 区间。系统压力测试使用固定 trace 和重复种子，报告中位数、P95、P99 和 GPU 显存峰值。
+
+关键消融包括去掉 freshness/slack 特征、去掉系统成本特征、去掉 action mask、去掉 CQL 保守项、只允许 backend 选择、只允许草稿长度选择、去掉 KV 特征、减少行为策略覆盖，以及 TurboRUA 训练后直接迁移 PEAR。还要做数据规模曲线，比较 10%、25%、50% 和 100% 行为轨迹。
+
+直接参考的工作包括 Offline-LD，它在 job-shop dispatch 中使用 CQL、离散动作掩码和离线调度数据；OREO，它把 offline RL 用于 LLM 多步推理并在 ALFWorld 上验证；SOCD，它研究延迟约束下的离线资源调度和拉格朗日约束；Learned Best-Effort LLM Serving，它用 RL 学习服务质量路由；以及 Hard and Soft Real-Time DNN Inference Scheduling，它把 RL 调度器与确定性安全运行时分开。它们分别提供离线调度、推理决策、时延约束、LLM serving 和安全层的参考，不能直接当作本项目的等价方法。[Offline-LD](https://arxiv.org/abs/2409.10589) · [OREO](https://arxiv.org/abs/2412.16145) · [SOCD](https://arxiv.org/abs/2501.12942) · [Learned Best-Effort LLM Serving](https://arxiv.org/abs/2401.07886) · [Hard and Soft Real-Time DNN Scheduling](https://arxiv.org/abs/2610.29503)
 
 ### RL 调度器的 MDP 定义
 
