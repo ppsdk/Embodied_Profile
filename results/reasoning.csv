@@ -1,0 +1,5 @@
+method,group,actions,measured,output_tokens,reasoning_tokens,median_reasoning,median_other
+full,all,7884,7884,12665817,12179139,409.0,61.0
+full,tail,395,395,4766945,4742485,10012,58
+window,all,7935,7935,13604560,13114351,402,61
+window,tail,397,397,5111664,5086686,10734,58

@@ -28,7 +28,7 @@
 
 ## 提前计算能缩短多少等待
 
-在这 800 个仿真回合中，单靠把计算移到上一轮动作执行期间，动作就绪 P95 的理想降幅约为 1%。两组中最慢的 5% 动作均伴随长输出。下一步优先测量长输出中推理段和动作 JSON 段各自的生成时间。
+在这 800 个仿真回合中，单靠把计算移到上一轮动作执行期间，动作就绪 P95 的理想降幅约为 1%。按 vLLM 报告的 token 数汇总，Full 和 Window 组中延迟达到或超过 P95 的动作，其推理部分分别占输出 token 的 99.49% 和 99.51%。[推理 token 统计](../results/reasoning.csv)
 
 | 指标 | Full | Window |
 | --- | ---: | ---: |
@@ -44,6 +44,8 @@
 上界假设轨迹固定，唯一变化是将原本串行的计算移入紧邻的上一轮执行窗口，且提前计算开销为零。实际可提前的工作受新观测依赖限制。该估计适用于当前 CPU 仿真的时间线。真实机器人动作时长和同卡感知争用需要单独测量。
 
 ## 长推理解码可行性首测
+
+三个作业（81359、81596、81626）均在 `h200-ali-01` 上单卡执行，Slurm 资源类型为 `h200`，各作业的 `device.json` 均报告 NVIDIA L20X。每组使用同一作业内的原生解码作对照。
 
 在 12 个冻结的 LIBERO 双相机初始观测上，TurboRUA 4B 的原生贪心解码与 vLLM n-gram 投机解码使用同一输入、上下文上限和 16,384 token 输出上限。投机解码使用 3–8 token prompt lookup 和 4 token 草稿长度。结果是负对照，不能作为闭环加速方法。
 
@@ -62,7 +64,7 @@
 
 n-gram 产生的输出没有与原生输出保持一致，部分请求达到输出上限，且投机模式的有效 token 吞吐更低。当前证据不支持把通用 n-gram 草稿直接用于 TurboRUA 的长推理闭环。需要目标模型专用的草稿模型或验证阶段适配，才能继续讨论投机解码收益。[TurboRUA 解码汇总](../results/turbo_decode_summary.csv) · [逐请求记录](../results/turbo_decode_requests.csv)
 
-PEAR 27B 的 BF16 权重在同样的 12 条输入上完成了原生和 n-gram 对照。作业 81596 在 `h200-ali-01` 上使用 1 张 H200，模型为 27.36B 参数的公开 PEAR 配置，单条请求顺序执行。n-gram 使用 vLLM 的 3–8 token prompt lookup 和 4 token 草稿长度。
+PEAR 27B 的 BF16 权重在同样的 12 条输入上完成了原生和 n-gram 对照。作业 81596 逐条执行请求，使用 3–8 token prompt lookup 和 4 token 草稿长度。
 
 | 指标 | 原生 | n-gram |
 | --- | ---: | ---: |
@@ -80,7 +82,7 @@ PEAR 27B 的 BF16 权重在同样的 12 条输入上完成了原生和 n-gram �
 
 PEAR 上的通用 n-gram 使服务端有效 token 吞吐提高 2.42%，请求墙钟总和减少 2.92%，同时动作解析率从 12/12 降到 11/12，输出 token 没有逐请求一致，动作哈希仅 1/12 一致。GPU 利用率降到 87.52%，显存峰值基本不变。当前结果支持继续验证 PEAR 的目标模型草稿方案，但不支持把通用 n-gram 作为可直接部署的闭环加速方案。[PEAR 解码汇总](../results/pear_decode_summary.csv) · [逐请求记录](../results/pear_decode_requests.csv)
 
-PEAR 官方仓库提供专用 DFlash2 草稿模型。当前公开 deploy recipe 的 GPU backend 只列出 GB300、RTX 5090 和 RTX PRO 6000，尚未提供 H200 的专用 backend。已下载的 PEAR 27B checkpoint 不含 MTP 或 draft 权重，因此本次在 H200 上使用 vLLM 0.28.0 的通用 `dflash` 路径，加载 7 个 DFlash2 草稿 token，作业 81626 使用 1 张 H200。
+作业 81626 使用 vLLM 0.28.0 的通用 `dflash` 路径和 PEAR 官方 DFlash2 草稿模型，每步提议 7 个 token。两组请求的目标模型温度均为 0。原生与 DFlash2 的 vLLM 显存预算比例分别为 0.64 和 0.72，峰值显存包含引擎预分配。[草稿模型](https://huggingface.co/mit-han-lab/Qwen3.8-27B-PEAR-DFlash2/tree/25ecb81d5f895f0787e3d4c4cda836e064a2867f)
 
 | 指标 | 原生 | DFlash2 |
 | --- | ---: | ---: |
@@ -96,7 +98,9 @@ PEAR 官方仓库提供专用 DFlash2 草稿模型。当前公开 deploy recipe 
 | 平均 GPU 利用率 | 99.55% | 98.61% |
 | 峰值显存 | 89.07 GiB | 99.28 GiB |
 
-DFlash2 将服务端有效 token 吞吐提高到原生的 3.69 倍，decode 时间减少 70.49%，请求墙钟总和减少 70.33%。生成 token 数增加 8.86%，峰值显存增加约 10.22 GiB，GPU 利用率仍接近满载。12 条请求的动作都能解析，但没有一条与原生动作哈希一致。vLLM 日志还记录 DFlash 草稿不接收外部多模态 embedding，使用文本输入。当前结果证明 PEAR 长推理解码加速在单卡服务层面可行，但动作保持性和闭环任务收益仍未建立，不能直接把 DFlash2 作为可替换的闭环策略。[PEAR DFlash2 解码汇总](../results/pear_dflash_decode_summary.csv) · [逐请求记录](../results/pear_dflash_decode_requests.csv)
+DFlash2 的服务端有效 token 吞吐达到原生的 3.69 倍，decode 时间减少 70.49%。12 条请求的墙钟耗时均缩短，合计减少 70.33%。生成 token 数增加 8.86%，峰值显存增加约 10.22 GiB。各对请求生成的内容均有变化，倍率描述的是这批实际输出的汇总吞吐。[PEAR DFlash2 解码汇总](../results/pear_dflash_decode_summary.csv) · [逐请求记录](../results/pear_dflash_decode_requests.csv)
+
+两次 PEAR 原生运行的 12 条输出 token 序列逐条相同。DFlash2 的 12 条动作都可解析，且每条动作的平移指令均有变化。对每个初态取两组回复中 `arm.x/y/z` 的差向量，欧氏长度中位数为 4.93 cm，范围为 2.83–11.31 cm。这里测量的是首轮指令差，实际执行轨迹和任务成功率待闭环验证。vLLM 日志显示草稿模型使用文本输入，未直接接收外部多模态嵌入。动作分歧的原因仍待定位。
 
 下一项应在相同 LIBERO 控制协议上做原生与 DFlash2 的闭环成功率、动作延迟和失败原因配对，重点检查多模态草稿输入和基座 checkpoint 的兼容性。[PEAR 部署说明](https://github.com/mit-han-lab/pear/blob/ee0deca897028af5979226733fbb47ee6135cf7b/examples/models/qwen3_8_27b_pear/deploy/README.md)
 
