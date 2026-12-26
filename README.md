@@ -12,6 +12,7 @@
 | [首轮调度分析结果](results/scheduler_behavior_baselines.json) | LIBERO-40 双行为策略 coverage 与 support-matched baseline 汇总 |
 | [Linux 单机运行说明](docs/cloud-run.md) | 在一台云服务器上自托管模型、运行仿真与首组对照 |
 | [研究文献](literature-local/README.md) | 多 RUA Direct Action、框架源码与相邻工作 |
+| [文献核验与主线决策](docs/literature-synthesis-2026-12.md) | 近期顶会相邻工作、重叠风险、机会地图与下一轮判别实验 |
 | [历史归档](archive/vla/README.md) | 原 VLA 主稿、双语阅读页、原型和 45 篇文献 |
 
 `python -m rua_runtime.libero` 运行一个 TurboRUA LIBERO 回合并输出 JSON 摘要。加上 `--trace runs/episode.jsonl` 可保存逐事件时间线、相机输入、原始回复和动作。随后运行 `python -m rua_runtime.replay runs/episode.jsonl`，离线重建请求并核对动作与控制顺序。[采集与回放说明](docs/cloud-run.md#采集与回放固定轨迹)

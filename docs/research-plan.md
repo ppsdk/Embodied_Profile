@@ -241,6 +241,8 @@ TurboRUA 使用原生解码和通用 n-gram 作为对照。PEAR 使用原生解�
 
 ## 相近工作与定位
 
+2026-12-26 的文献核验见 [文献核验与主线决策](literature-synthesis-2026-12.md)。Fast ECoT（ICRA 2026）已经覆盖具身 CoT 的缓存、并行和异步调度，TimelyLLM（MobiSys 2026）已经覆盖 Physical-I/O agent 的 segmented generation 与 scheduling，AgenticCache（MLSys 2026）已经覆盖计划缓存和后台校验，AdaServe（EuroSys 2026）与 OrbitFlow（PVLDB 2026）分别覆盖 SLO-conditioned speculative decoding 和 KV reconfiguration。因此当前主张不能停留在“deadline-aware + cache + async + CQL”的组件拼接。下一轮先修复真实 observation 对齐，再用可靠行为策略区分 action freshness、动作解析可靠性和长期闭环结果。CQL 只有在 support-matched contextual bandit 不能解释留出任务收益时才进入主表。
+
 DFlash2 和 SpecRUA 说明投机验证可以加速模型或工具路径。vLLM、PagedAttention、连续批处理和 KV cache 工作提供通用 serving 基础。AsyncRUA 研究异步预测和动作校正。PEAR-Go、AWARE 和 RARRL 主要处理训练、思考长度或高层预算分配。
 
 本项目的候选系统差异是把**动作截止期、观测版本失效、投机验证、KV 状态和前台抢占**放进同一个面向 Direct Action RUA 的运行时，并用真实闭环结果评估系统调度。首创性仍待继续核查，当前不能仅凭相邻工作的摘要作出确定结论。
