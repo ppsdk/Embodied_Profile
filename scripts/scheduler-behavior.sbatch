@@ -36,7 +36,9 @@ case "$policy" in
         model_revision=65176e435e5fa80a059ebfafaf8215e6ad00a83e
         served_model=pear
         memory_fraction=0.64
-        image_limit=2
+        # Full-history Direct Action prompts carry two frames per completed
+        # turn. The server-side limit must cover the closed-loop history.
+        image_limit=100
         max_model_len=32768
         request_max_tokens=16000
         fit_args=()
