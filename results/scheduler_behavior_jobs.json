@@ -66,6 +66,29 @@
           "status_at_submission": "PENDING"
         }
       ]
+    },
+    "fixed_budget_restart": {
+      "submitted_at": "2026-12-26T20:58:00+08:00",
+      "reason": "PEAR /tokenize incompatible with prior reasoning_content",
+      "context_limit": 32768,
+      "request_max_tokens": 16000,
+      "fit_context": false,
+      "cancelled_jobs": [
+        "83773",
+        "83774"
+      ],
+      "jobs": [
+        {
+          "job_id": "83795",
+          "policy": "pear-native",
+          "status_at_submission": "PENDING"
+        },
+        {
+          "job_id": "83796",
+          "policy": "pear-dflash-7",
+          "status_at_submission": "PENDING"
+        }
+      ]
     }
   }
 }
