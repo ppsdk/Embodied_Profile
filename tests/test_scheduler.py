@@ -131,6 +131,36 @@ class SchedulerDatasetTest(unittest.TestCase):
         self.assertEqual(reports[1]["action"], "ngram-4+kv-recompute")
         self.assertEqual(reports[0]["split"], reports[1]["split"])
 
+    def test_episode_rows_use_observation_hash_when_trace_is_available(self):
+        builder = load_script("build-scheduler-dataset.py")
+        base = {
+            "config": {"model": "pear", "suite": "libero_goal", "task_id": 2,
+                       "trial_id": 7, "context": "full"},
+            "success": True,
+            "events": [{"event": "turn", "prompt_count": 10, "output_tokens": 3,
+                        "observation_to_action_ready_s": 1.0, "model_request_s": 0.8}],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            reports = []
+            for episode_id, policy, observed in (
+                ("native-episode", "native", "same-observation"),
+                ("ngram-episode", "ngram-4", "same-observation"),
+            ):
+                report = {**base, "episode_id": episode_id,
+                          "config": {**base["config"], "behavior_policy": policy}}
+                path = root / f"{episode_id}.json"
+                path.write_text(json.dumps(report), encoding="utf-8")
+                (root / f"{episode_id}.jsonl").write_text(
+                    json.dumps({"event": "observation_ready", "observation_id": 1,
+                                "state": {"arm": {"x": 1}},
+                                "observation_hash": observed}) + "\n",
+                    encoding="utf-8")
+                reports.append(builder.episode_rows(path, 30.0)[0])
+        self.assertEqual(reports[0]["state_key"], reports[1]["state_key"])
+        self.assertEqual(reports[0]["metadata"]["state_hash_source"], "observation")
+        self.assertEqual(reports[0]["metadata"]["observation_hash"], "same-observation")
+
     def test_decode_rows_share_state_key_for_matching_fixed_input(self):
         builder = load_script("build-scheduler-dataset.py")
         fields = ["model", "run", "stratum", "input_hash", "input_tokens", "tokens",

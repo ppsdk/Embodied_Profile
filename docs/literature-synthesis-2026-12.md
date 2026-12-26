@@ -49,14 +49,15 @@
 
 **已复核的本地结果**
 
-- 297 个 nominal same-state multi-action 状态，support-matched contextual bandit 在测试状态覆盖 93/131。
+- 首轮 nominal 对齐曾报告 297 个 multi-action 状态。加入真实 observation hash 后，严格 exact-match 只剩 44 个，993 个状态中仅 4.43% 有两种闭环动作。旧汇总保存在 `results/scheduler_behavior_baselines_nominal.json`，正式分析以 `results/scheduler_behavior_baselines.json` 为准。
+- exact-match 分析中的 support-matched contextual bandit 在测试状态覆盖 95/160。
 - common support 上 bandit 的平均动作就绪时间约 5.43 秒，native 约 5.42 秒，state-wise observed oracle 约 4.77 秒。
 - ngram-4 闭环成功率为 12/40，native 为 27/40。ngram-4 平均 GPU 利用率约 37.5%，native 约 87.5%。它适合作为失败和低利用率的负对照，不适合作为主要成功行为策略。
 - 当前结果没有证明 CQL 的长期收益。逐状态 observed oracle 也不能拼接成真实 episode。
 
 **一个需要立即修复的证据问题**
 
-`scripts/build-scheduler-dataset.py` 目前用 `episode identity + decision index` 生成 `state_hash`。这可以对齐名义上的第几步，不能证明 native 和 ngram 看到的是相同的状态。真实 trace 已经包含 `observation_ready.state`、图像和 `observation_id`，下一轮数据分析应从 trace 生成内容哈希，并把不同策略的状态分成 exact match、state-only match 和 unmatched。修复前不要把 297 写成严格的 counterfactual coverage。
+`scripts/build-scheduler-dataset.py` 已改为优先读取 trace 中的真实 observation hash，并保留 nominal-index 兼容路径。当前严格 exact-match coverage 只有 44 个状态，说明两条独立闭环轨迹在动作发生后很快分叉。下一轮必须采集同一观测版本的分支 rollout，不能继续把独立整回合按 decision index 视为 counterfactual coverage。
 
 ## 下一步的最小可判别实验
 
@@ -64,9 +65,9 @@
 
 先不训练 CQL，完成**可靠行为策略和状态对齐**。
 
-1. 从 trace 计算真实 observation hash，加入图像 hash、机器人状态、任务指令和历史版本。保留 nominal key 作为索引，不能把它当作状态等价证明。
-2. 在 TurboRUA 上保留 native 作为主线，ngram-4 作为负对照。新增一种动作格式可靠的策略。优先选 native 的不同可行预算或 PEAR 的 native 与官方 DFlash2，避免继续投入解析率很低的 ngram 路线。
-3. 每个策略使用相同初态、相同 seed、相同模型 revision、相同模板和相同两卡预算。记录 parse success、request failure、freshness miss、action-ready P50/P95、episode success、GPU util、峰值显存和无效 token。
+1. 从 trace 读取真实 observation hash，保留 nominal key 作为索引，不能把它当作状态等价证明。当前严格 exact-match 只有 44 个状态，因此下一批数据必须做同一观测版本的分支 rollout。
+2. 在 TurboRUA 上保留 native 作为主线，ngram-4 作为负对照。新增一种动作格式可靠的策略。优先选 PEAR 的 native 与官方 DFlash2，避免继续投入解析率很低的 ngram 路线。
+3. 每个策略使用相同初态、相同 seed、相同模型 revision、相同模板和最多两张卡。记录 parse success、request failure、freshness miss、action-ready P50/P95、episode success、GPU util、峰值显存和无效 token。
 
 ### 第二优先级
 
@@ -88,10 +89,10 @@ CQL 只在下面三个条件同时成立时进入主实验。
 
 ## 建议的主线标题和投稿取舍
 
-**候选标题**  
-*Freshness-Constrained Adaptive Inference Routing for Long-Reasoning Direct-Action Agents*
+**主线标题保持**
+*Adaptive Inference for Long-Reasoning Direct-Action Agents*
 
-这是一个待验证的工作标题。它把差异放在闭环 freshness、动作可靠性和 runtime routing，避开已经被覆盖的“缓存加异步”与“固定 token 预算”。
+freshness、动作可靠性和 runtime routing 是这条主线下的机制与实验维度，不替换研究题目。它们用来避开已经被覆盖的“缓存加异步”与“固定 token 预算”组件叙事。
 
 **投稿判断**
 

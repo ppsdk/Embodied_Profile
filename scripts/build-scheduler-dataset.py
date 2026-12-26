@@ -41,9 +41,50 @@ def stable_hash(value: Any) -> str:
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()[:16]
 
 
+def trace_observation_hashes(report_path: Path) -> dict[int, str]:
+    """Load exact observable-state hashes from a copied JSONL trace.
+
+    Reports can retain an absolute scratch path that is unavailable during
+    analysis. The behavior collector copies the trace next to the report, so
+    the sibling path is the portable lookup. Old traces are supported through
+    a deterministic fallback over their recorded state and user message.
+    """
+    try:
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        report = {}
+    candidates = []
+    trace = report.get("trace") if isinstance(report, dict) else None
+    if isinstance(trace, str):
+        candidates.append(Path(trace))
+    candidates.append(report_path.with_suffix(".jsonl"))
+    trace_path = next((candidate for candidate in candidates if candidate.is_file()), None)
+    if trace_path is None:
+        return {}
+    hashes: dict[int, str] = {}
+    with trace_path.open(encoding="utf-8") as stream:
+        for line in stream:
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if event.get("event") != "observation_ready":
+                continue
+            number = event.get("observation_id")
+            if type(number) is not int:
+                continue
+            observed = event.get("observation_hash")
+            if not isinstance(observed, str):
+                observed = stable_hash({"state": event.get("state"),
+                                       "user": event.get("user")})
+            hashes[number] = observed
+    return hashes
+
+
 def behavior_action(config: dict[str, Any]) -> SchedulerAction:
     name = str(config.get("behavior_policy", "native"))
-    aliases = {"native": "native", "ngram": "ngram-4", "dflash": "dflash-7"}
+    aliases = {"native": "native", "ngram": "ngram-4", "dflash": "dflash-7",
+               "pear-native": "native", "pear-dflash-7": "dflash-7"}
     action_name = aliases.get(name, name)
     if "+kv-" in action_name:
         return SchedulerAction.parse(action_name)
@@ -67,6 +108,7 @@ def episode_rows(path: Path, freshness_budget_s: float) -> list[dict[str, Any]]:
     action = behavior_action(config)
     fallback_id = str(data.get("episode_id", path.stem))
     identity = episode_identity(config, fallback_id)
+    observation_hashes = trace_observation_hashes(path)
     rows = []
     for index, event in enumerate(turns):
         ready = number(event.get("observation_to_action_ready_s"))
@@ -82,7 +124,10 @@ def episode_rows(path: Path, freshness_budget_s: float) -> list[dict[str, Any]]:
             "version_valid": True,
             "backend_available": True,
         }
-        state_hash = stable_hash((identity, index + 1))
+        observation_hash = observation_hashes.get(index + 1)
+        state_hash = observation_hash or stable_hash((identity, index + 1))
+        state_key = (f"{identity}:obs:{observation_hash}" if observation_hash
+                     else f"{identity}:{index + 1}")
         outcome = {
             "action_ready_s": ready,
             "model_request_s": number(event.get("model_request_s"), 0),
@@ -103,7 +148,7 @@ def episode_rows(path: Path, freshness_budget_s: float) -> list[dict[str, Any]]:
             # The nominal key is shared across behavior-policy traces for the
             # same task/trial and decision index. The observation hash is kept
             # in metadata so analysis can reject mismatched branches.
-            "state_key": f"{identity}:{index + 1}",
+            "state_key": state_key,
             "split": split_for(identity),
             "step": index,
             "action": action.action_id,
@@ -118,7 +163,9 @@ def episode_rows(path: Path, freshness_budget_s: float) -> list[dict[str, Any]]:
                          "path_episode_id": fallback_id,
                          "stop_reason": data.get("stop_reason"),
                          "behavior_policy": config.get("behavior_policy", "native"),
-                         "state_hash": state_hash},
+                         "state_hash": state_hash,
+                         "observation_hash": observation_hash,
+                         "state_hash_source": "observation" if observation_hash else "nominal_index"},
         }
         rows.append(row)
     for index in range(len(rows) - 1):

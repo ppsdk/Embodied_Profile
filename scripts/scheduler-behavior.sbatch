@@ -19,8 +19,25 @@ umask 077
 
 policy=${1:-}
 case "$policy" in
-    native|ngram-4) ;;
-    *) echo "usage: sbatch scheduler-behavior.sbatch {native|ngram-4}" >&2; exit 2 ;;
+    native|ngram-4)
+        family=turbo
+        model_revision=3bb3181240c1289d6ff1eb8726b625e2a1b71ec8
+        served_model=336labs/Qwen3.5-4B-TurboRUA-RL
+        memory_fraction=0.88
+        image_limit=100
+        prefix_args=(--enable-prefix-caching)
+        runtime_args=(--mamba-cache-mode align)
+        ;;
+    pear-native|pear-dflash-7)
+        family=pear
+        model_revision=65176e435e5fa80a059ebfafaf8215e6ad00a83e
+        served_model=pear
+        memory_fraction=0.64
+        image_limit=2
+        prefix_args=(--no-enable-prefix-caching)
+        runtime_args=()
+        ;;
+    *) echo "usage: sbatch scheduler-behavior.sbatch {native|ngram-4|pear-native|pear-dflash-7}" >&2; exit 2 ;;
 esac
 
 shared="/DATA/sync/$USER/Embodied_Profile"
@@ -28,11 +45,11 @@ work="/DATA/disk0/$USER/rua-turborua"
 export WORK_DIR="$work"
 project="$work/runs/$SLURM_JOB_ID/project"
 local_out="$work/runs/$SLURM_JOB_ID/output"
-dest="$shared/bench/scheduler_behavior/$policy"
-model_revision=3bb3181240c1289d6ff1eb8726b625e2a1b71ec8
 model="$work/models/$model_revision"
+draft="$work/models/pear-dflash2-25ecb81d5f895f0787e3d4c4cda836e064a2867f"
 engine="$work/envs/engine/bin"
 sim="$work/envs/libero/bin/python"
+dest="$shared/bench/scheduler_behavior/$policy"
 
 mkdir -p "$project" "$local_out" "$dest" "$shared/logs"
 tar -xf "$shared/stage/scheduler-behavior-project.tar" -C "$project"
@@ -73,12 +90,19 @@ trap cleanup EXIT
 extra=()
 if [[ "$policy" == ngram-4 ]]; then
     extra=(--speculative-config '{"method":"ngram","num_speculative_tokens":4,"prompt_lookup_min":3,"prompt_lookup_max":8}')
+elif [[ "$policy" == pear-dflash-7 ]]; then
+    [[ -f "$draft/model.safetensors" && -f "$draft/config.json" ]] || {
+        echo "missing PEAR DFlash2 checkpoint: $draft" >&2
+        exit 2
+    }
+    memory_fraction=0.72
+    extra=(--speculative-config "{\"method\":\"dflash\",\"model\":\"$draft\",\"num_speculative_tokens\":7,\"draft_sample_method\":\"probabilistic\"}")
 fi
-"$engine/vllm" serve "$model" --served-model-name 336labs/Qwen3.5-4B-TurboRUA-RL \
+"$engine/vllm" serve "$model" --served-model-name "$served_model" \
     --host 127.0.0.1 --port "$port" --max-model-len 260096 --max-num-seqs 1 \
-    --gpu-memory-utilization 0.88 --generation-config vllm --reasoning-parser qwen3 \
-    --mamba-cache-mode align --enable-prefix-caching --enable-prompt-tokens-details \
-    --limit-mm-per-prompt '{"image":100,"video":0}' "${extra[@]}" > "$local_out/server.log" 2>&1 &
+    --gpu-memory-utilization "$memory_fraction" --generation-config vllm --reasoning-parser qwen3 \
+    "${runtime_args[@]}" "${prefix_args[@]}" --enable-prompt-tokens-details \
+    --limit-mm-per-prompt "{\"image\":$image_limit,\"video\":0}" "${extra[@]}" > "$local_out/server.log" 2>&1 &
 server=$!
 for attempt in {1..240}; do
     if ! kill -0 "$server" 2>/dev/null; then
@@ -118,9 +142,10 @@ run_episode() {
     echo "START $policy $stem $(date -Is)"
     curl -fsS "$url/metrics" > "$local_out/$stem.before.metrics"
     bash scripts/run-libero.sh --endpoint "$url/v1" --suite "$suite" --task-id "$task_id" --trial-id "$trial_id" \
-        --context full --behavior-policy "$policy" --max-calls 80 --max-tokens 64000 --request-timeout-s 600 \
+        --context full --model "$served_model" --behavior-policy "$policy" --max-calls 80 --max-tokens 64000 --request-timeout-s 600 \
         --fit-context --seed 64 --temperature 0 --top-p 1 \
-        --prefix-cache enabled --gpu-uuid "$uuid" --return-token-ids \
+        --prefix-cache "$([[ ${#prefix_args[@]} -eq 1 && ${prefix_args[0]} == --enable-prefix-caching ]] && echo enabled || echo disabled)" \
+        --gpu-uuid "$uuid" --return-token-ids \
         --model-revision "$model_revision" --chat-template-revision "$model_revision" \
         --output "$local_out/$stem.json" --trace "$local_out/$stem.jsonl"
     curl -fsS "$url/metrics" > "$local_out/$stem.after.metrics"

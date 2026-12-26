@@ -65,7 +65,7 @@ python scripts/summarize-decode.py --candidate-mode dflash \
 
 ## 调度器数据集与回放
 
-当前阶段先构建可审计的数据集，不训练 CQL。构建器把闭环 episode JSON 转成原生 action 的 transition，并把固定输入 decode CSV 作为同状态的 backend outcome 补充。它不会把反事实成功率写入固定输入行，`task_success` 和 `reward` 在这类行中保持 `null`。同一 `input_hash` 的 native 与 DFlash2 行共享 `state_key`，因此 coverage 摘要中的 `same_state_multi_action` 是实际可用的多行为覆盖量。
+当前阶段先构建可审计的数据集，不训练 CQL。构建器把闭环 episode JSON 转成原生 action 的 transition，并把固定输入 decode CSV 作为同状态的 backend outcome 补充。它不会把反事实成功率写入固定输入行，`task_success` 和 `reward` 在这类行中保持 `null`。同一 `input_hash` 的 native 与 DFlash2 行共享 `state_key`。闭环 trace 优先使用真实 observation hash，只有没有 trace 时才回退到 nominal index，因此 coverage 中的 `same_state_multi_action` 只把 exact-match 状态计入。
 
 ```bash
 /DATA/disk0/$USER/miniconda3/bin/python scripts/build-scheduler-dataset.py \
@@ -83,7 +83,7 @@ schema version 2 的每行包含 `state`、`action`、`next_state_key`、`done`�
 
 ### Contextual bandit 与离线 oracle
 
-多行为轨迹由同一 LIBERO-40 development panel 在相同 checkpoint、任务、初态和采样种子下分别运行 `native` 与 `ngram-4`。每条 trace 在 `config.behavior_policy` 中记录行为策略，builder 用 `suite:task_id:trial_id:decision_index` 对齐状态。该对齐适合论文中的 first-pass coverage study，尚未实现动作改变后自动重规划的完整分支树。
+多行为轨迹由同一 LIBERO-40 development panel 在相同 checkpoint、任务、初态和采样种子下分别运行 `native` 与 `ngram-4`。每条 trace 在 `config.behavior_policy` 中记录行为策略，builder 优先使用 `observation_ready` 中由状态和相机帧生成的 observation hash。缺少 hash 的旧 trace 才使用 `suite:task_id:trial_id:decision_index` 作为兼容索引。独立行为策略在第一个动作后通常会进入不同状态，因此正式实验需要在同一观测版本上做分支 rollout。
 
 ```bash
 /DATA/disk0/$USER/miniconda3/bin/python scripts/evaluate-scheduler-baselines.py \
@@ -96,7 +96,7 @@ schema version 2 的每行包含 `state`、`action`、`next_state_key`、`done`�
 
 utility 默认使用 `10 × terminal_success - normalized_latency`。这只是 coverage 分析的统一标尺，不是最终 CQL reward。若 oracle 相对 Native 没有稳定上界，或 bandit 已达到 oracle，停止扩展 CQL，收窄为规则/状态条件路由问题。只有在多 action coverage 足够、oracle 有上界且 bandit 留出表现低于 oracle 时，才进入 CQL。
 
-2026-12-25 的首轮 TurboRUA-4B LIBERO-40 采集得到 80 条真实回合。Native 成功 27/40，ngram-4 成功 12/40。Native 记录 6 次 invalid-model-action 和 2 次 model-request-failed，ngram-4 记录 23 次 invalid-model-action 和 1 次 model-request-failed。调度数据集包含 1,037 个 transition、740 个状态和 297 个同状态多 action 状态。测试 split 的 support-matched contextual bandit 覆盖 93/131 个状态，bandit 与 state-wise observed oracle 的共同支持集平均动作就绪时间分别为 5.43 秒和 4.77 秒。这个 oracle 只表示逐状态的 observed-outcome 上界，不能拼接成一条真实长期回合，也不能作为 CQL 已经有效的证据。原始汇总保存在 `results/scheduler_behavior_collection.json` 与 `results/scheduler_behavior_baselines.json`。
+2026-12-25 的首轮 TurboRUA-4B LIBERO-40 采集得到 80 条真实回合。Native 成功 27/40，ngram-4 成功 12/40。Native 记录 6 次 invalid-model-action 和 2 次 model-request-failed，ngram-4 记录 23 次 invalid-model-action 和 1 次 model-request-failed。调度数据集包含 1,037 个 transition、993 个 exact-observation 状态和 44 个严格同状态多 action 状态。测试 split 的 support-matched contextual bandit 覆盖 95/160 个状态，bandit 与 state-wise observed oracle 的共同支持集平均动作就绪时间分别为 5.31 秒和 5.14 秒。这个 oracle 只表示逐状态的 observed-outcome 上界，不能拼接成一条真实长期回合，也不能作为 CQL 已经有效的证据。原始汇总保存在 `results/scheduler_behavior_collection.json`、`results/scheduler_behavior_baselines_nominal.json` 和正式 exact-match 汇总 `results/scheduler_behavior_baselines.json`。
 
 首轮结果同时暴露了 ngram-4 的动作协议风险。后续正式主线需要增加一个可用的后端行为策略，或把 ngram-4 限定为 latency-only coverage 行，而不是直接把它作为闭环成功策略。只有在至少两种行为策略都具有可接受的动作解析率和请求完成率后，才用长期 return 比较 CQL 与 contextual bandit。
 
@@ -107,7 +107,12 @@ tar -cf /DATA/sync/$USER/Embodied_Profile/stage/scheduler-behavior-project.tar \
   rua_runtime scripts/run-libero.sh scripts/scheduler-behavior.sbatch configs/subset_40.json
 sbatch scripts/scheduler-behavior.sbatch native
 sbatch scripts/scheduler-behavior.sbatch ngram-4
+# PEAR 27B 的闭环强基线，分别使用一张 H200
+sbatch scripts/scheduler-behavior.sbatch pear-native
+sbatch scripts/scheduler-behavior.sbatch pear-dflash-7
 ```
+
+`pear-native` 与 `pear-dflash-7` 使用 PEAR 官方权重和 DFlash2 草稿，当前关闭 prefix cache 以先隔离后端差异。它们是 TimelyLLM、Fast ECoT、AdaServe 和 OrbitFlow 机制对比前的闭环可行性基线。提交两个 PEAR 作业前必须确认没有其他调度实验占用 GPU，项目总 GPU 不超过 2 张。
 
 ---
 

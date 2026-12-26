@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from contextlib import contextmanager
+from io import BytesIO
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from threading import Event, Thread
@@ -19,6 +20,16 @@ def digest(value):
     """Preserve key order, including the ordering of action/state quantities."""
     encoded = json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def observation_digest(result):
+    """Hash the observable state and camera frames for branch alignment."""
+    image_digests = []
+    for image in result.get("images") or ():
+        buffer = BytesIO()
+        image.save(buffer, format="PNG")
+        image_digests.append(hashlib.sha256(buffer.getvalue()).hexdigest())
+    return digest({"state": result.get("state"), "images": image_digests})
 
 
 @contextmanager
@@ -76,6 +87,7 @@ class EpisodeTrace:
             "observation_ready", timestamp, observation_id=number,
             sensor_timestamp_s=result.get("sensor_timestamp_s"), state=result["state"],
             done=bool(result["done"]), rewards=result["rewards"],
+            observation_hash=observation_digest(result),
         )
 
     @contextmanager
