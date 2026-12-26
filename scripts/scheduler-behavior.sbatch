@@ -25,6 +25,7 @@ case "$policy" in
         served_model=336labs/Qwen3.5-4B-TurboRUA-RL
         memory_fraction=0.88
         image_limit=100
+        max_model_len=260096
         prefix_args=(--enable-prefix-caching)
         runtime_args=(--mamba-cache-mode align)
         ;;
@@ -34,6 +35,7 @@ case "$policy" in
         served_model=pear
         memory_fraction=0.64
         image_limit=2
+        max_model_len=32768
         prefix_args=(--no-enable-prefix-caching)
         runtime_args=()
         ;;
@@ -99,7 +101,7 @@ elif [[ "$policy" == pear-dflash-7 ]]; then
     extra=(--speculative-config "{\"method\":\"dflash\",\"model\":\"$draft\",\"num_speculative_tokens\":7,\"draft_sample_method\":\"probabilistic\"}")
 fi
 "$engine/vllm" serve "$model" --served-model-name "$served_model" \
-    --host 127.0.0.1 --port "$port" --max-model-len 260096 --max-num-seqs 1 \
+    --host 127.0.0.1 --port "$port" --max-model-len "$max_model_len" --max-num-seqs 1 \
     --gpu-memory-utilization "$memory_fraction" --generation-config vllm --reasoning-parser qwen3 \
     "${runtime_args[@]}" "${prefix_args[@]}" --enable-prompt-tokens-details \
     --limit-mm-per-prompt "{\"image\":$image_limit,\"video\":0}" "${extra[@]}" > "$local_out/server.log" 2>&1 &
