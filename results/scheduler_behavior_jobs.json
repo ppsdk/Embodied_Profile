@@ -46,6 +46,26 @@
         "policy": "pear-dflash-7",
         "status_at_submission": "PENDING"
       }
-    ]
+    ],
+    "clean_restart": {
+      "submitted_at": "2026-12-26T20:53:00+08:00",
+      "reason": "removed partial outputs from cancelled jobs before restart",
+      "cancelled_jobs": [
+        "83765",
+        "83766"
+      ],
+      "jobs": [
+        {
+          "job_id": "83773",
+          "policy": "pear-native",
+          "status_at_submission": "PENDING"
+        },
+        {
+          "job_id": "83774",
+          "policy": "pear-dflash-7",
+          "status_at_submission": "PENDING"
+        }
+      ]
+    }
   }
 }
