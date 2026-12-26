@@ -41,7 +41,7 @@ case "$policy" in
         image_limit=100
         max_model_len=32768
         request_max_tokens=16000
-        fit_args=()
+        fit_args=(--fit-context)
         prefix_args=(--no-enable-prefix-caching)
         runtime_args=()
         ;;
