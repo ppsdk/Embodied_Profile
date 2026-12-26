@@ -1,0 +1,30 @@
+{
+  "submitted_at": "2026-12-26T20:37:00+08:00",
+  "purpose": "PEAR closed-loop backend feasibility baseline for Adaptive Inference for Long-Reasoning Direct-Action Agents",
+  "gpu_budget": {
+    "per_job": 1,
+    "project_max": 2,
+    "total_submitted": 2,
+    "gpu_type": "H200",
+    "node": "h200-ali-01"
+  },
+  "jobs": [
+    {
+      "job_id": "83745",
+      "policy": "pear-native",
+      "model_revision": "65176e435e5fa80a059ebfafaf8215e6ad00a83e",
+      "prefix_cache": "disabled",
+      "status_at_submission": "PENDING"
+    },
+    {
+      "job_id": "83746",
+      "policy": "pear-dflash-7",
+      "model_revision": "65176e435e5fa80a059ebfafaf8215e6ad00a83e",
+      "draft_revision": "25ecb81d5f895f0787e3d4c4cda836e064a2867f",
+      "draft_tokens": 7,
+      "prefix_cache": "disabled",
+      "status_at_submission": "PENDING"
+    }
+  ],
+  "result_status": "not_available"
+}

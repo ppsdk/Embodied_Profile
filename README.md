@@ -9,7 +9,8 @@
 | [双模型解码协议](docs/benchmark-protocol.md) | 实验配置、运行命令和判定标准 |
 | [调度器数据集工具](docs/benchmark-protocol.md#调度器数据集与回放) | 从闭环轨迹和固定输入解码日志构建可审计的 offline scheduler JSONL |
 | [Bandit/Oracle 分析](docs/benchmark-protocol.md#contextual-bandit-与离线-oracle) | 在支持匹配的状态上比较行为策略、contextual bandit 和离线 oracle |
-| [首轮调度分析结果](results/scheduler_behavior_baselines.json) | LIBERO-40 双行为策略 coverage 与 support-matched baseline 汇总 |
+| [首轮调度分析结果](results/scheduler_behavior_baselines.json) | 真实 observation 对齐后的 LIBERO-40 baseline 汇总 |
+| [PEAR 闭环作业记录](results/scheduler_behavior_jobs.json) | PEAR native 与官方 DFlash2 的两卡闭环强基线作业 |
 | [Linux 单机运行说明](docs/cloud-run.md) | 在一台云服务器上自托管模型、运行仿真与首组对照 |
 | [研究文献](literature-local/README.md) | 多 RUA Direct Action、框架源码与相邻工作 |
 | [文献核验与主线决策](docs/literature-synthesis-2026-12.md) | 近期顶会相邻工作、重叠风险、机会地图与下一轮判别实验 |
