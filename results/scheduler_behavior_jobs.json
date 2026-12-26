@@ -89,6 +89,21 @@
           "status_at_submission": "PENDING"
         }
       ]
+    },
+    "reserve_budget_restart": {
+      "submitted_at": "2026-12-26T21:32:00+08:00",
+      "reason": "reserve 1024 protocol tokens to avoid truncated fenced JSON",
+      "jobs": [
+        {
+          "job_id": "83868",
+          "policy": "pear-native"
+        },
+        {
+          "job_id": "83869",
+          "policy": "pear-dflash-7",
+          "status_at_submission": "PENDING"
+        }
+      ]
     }
   }
 }
