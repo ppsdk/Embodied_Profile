@@ -213,6 +213,10 @@ class TurboRUAEpisode:
                     failure["stage"] = "context_check"
                 if getattr(exc, "response", None) is not None:
                     failure["http_status"] = exc.response.status_code
+                    try:
+                        failure["http_body"] = exc.response.text[:1000]
+                    except Exception:
+                        failure["http_body"] = "<unavailable>"
                 event.update(model_request_s=failed - sent, **failure)
                 if trace is not None:
                     trace.emit("request_failed", failed, **link, **failure)
