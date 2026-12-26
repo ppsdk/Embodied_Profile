@@ -26,5 +26,26 @@
       "status_at_submission": "PENDING"
     }
   ],
-  "result_status": "not_available"
+  "result_status": "not_available",
+  "resubmission": {
+    "submitted_at": "2026-12-26T20:50:00+08:00",
+    "reason": "PEAR /tokenize rejected 260k context inherited from TurboRUA",
+    "context_limit": 32768,
+    "cancelled_jobs": [
+      "83745",
+      "83746"
+    ],
+    "jobs": [
+      {
+        "job_id": "83765",
+        "policy": "pear-native",
+        "status_at_submission": "PENDING"
+      },
+      {
+        "job_id": "83766",
+        "policy": "pear-dflash-7",
+        "status_at_submission": "PENDING"
+      }
+    ]
+  }
 }
