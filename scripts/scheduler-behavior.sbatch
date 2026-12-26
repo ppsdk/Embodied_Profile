@@ -26,6 +26,8 @@ case "$policy" in
         memory_fraction=0.88
         image_limit=100
         max_model_len=260096
+        request_max_tokens=64000
+        fit_args=(--fit-context)
         prefix_args=(--enable-prefix-caching)
         runtime_args=(--mamba-cache-mode align)
         ;;
@@ -36,6 +38,8 @@ case "$policy" in
         memory_fraction=0.64
         image_limit=2
         max_model_len=32768
+        request_max_tokens=16000
+        fit_args=()
         prefix_args=(--no-enable-prefix-caching)
         runtime_args=()
         ;;
@@ -144,8 +148,8 @@ run_episode() {
     echo "START $policy $stem $(date -Is)"
     curl -fsS "$url/metrics" > "$local_out/$stem.before.metrics"
     bash scripts/run-libero.sh --endpoint "$url/v1" --suite "$suite" --task-id "$task_id" --trial-id "$trial_id" \
-        --context full --model "$served_model" --behavior-policy "$policy" --max-calls 80 --max-tokens 64000 --request-timeout-s 600 \
-        --fit-context --seed 64 --temperature 0 --top-p 1 \
+        --context full --model "$served_model" --behavior-policy "$policy" --max-calls 80 --max-tokens "$request_max_tokens" --request-timeout-s 600 \
+        "${fit_args[@]}" --seed 64 --temperature 0 --top-p 1 \
         --prefix-cache "$([[ ${#prefix_args[@]} -eq 1 && ${prefix_args[0]} == --enable-prefix-caching ]] && echo enabled || echo disabled)" \
         --gpu-uuid "$uuid" --return-token-ids \
         --model-revision "$model_revision" --chat-template-revision "$model_revision" \
