@@ -27,7 +27,7 @@ case "$policy" in
         image_limit=100
         max_model_len=260096
         request_max_tokens=64000
-        fit_args=(--fit-context)
+        fit_args=(--fit-context --fit-context-reserve-tokens 1024)
         prefix_args=(--enable-prefix-caching)
         runtime_args=(--mamba-cache-mode align)
         ;;
@@ -41,7 +41,7 @@ case "$policy" in
         image_limit=100
         max_model_len=32768
         request_max_tokens=16000
-        fit_args=(--fit-context)
+        fit_args=(--fit-context --fit-context-reserve-tokens 1024)
         prefix_args=(--no-enable-prefix-caching)
         runtime_args=()
         ;;

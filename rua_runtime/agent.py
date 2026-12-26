@@ -85,7 +85,7 @@ def build_history(system, turns, milestone_kinds, window):
     return messages, kept
 
 
-def fit_generation_budget(client, payload):
+def fit_generation_budget(client, payload, reserve_tokens=0):
     """Count the rendered multimodal prompt using the local vLLM tokenizer."""
     endpoint = client.base_url.copy_with(path="/tokenize")
     request = {"model": payload["model"], "messages": []}
@@ -106,7 +106,8 @@ def fit_generation_budget(client, payload):
     count, limit = data["count"], data["max_model_len"]
     if type(count) is not int or type(limit) is not int or count < 0 or limit <= 0:
         raise ValueError("invalid token counts from /tokenize")
-    return count, limit, max(0, min(payload["max_tokens"], limit - count))
+    reserve_tokens = max(0, int(reserve_tokens))
+    return count, limit, max(0, min(payload["max_tokens"], limit - count - reserve_tokens))
 
 
 class TurboRUAEpisode:
@@ -115,12 +116,14 @@ class TurboRUAEpisode:
     agent_id = "turborua"
 
     def __init__(self, backend, prompt, *, window: ContextWindowConfig | None,
-                 trace: EpisodeTrace | None = None, fit_context=False):
+                 trace: EpisodeTrace | None = None, fit_context=False,
+                 fit_context_reserve_tokens=0):
         self.backend = backend
         self.prompt = prompt
         self.window = window
         self.trace = trace
         self.fit_context = fit_context
+        self.fit_context_reserve_tokens = max(0, int(fit_context_reserve_tokens))
 
     def run_episode(self, context, bridge, *, limits, cancel, workspace, tools):
         return self._run(bridge, limits, cancel)
@@ -196,7 +199,9 @@ class TurboRUAEpisode:
                 request = trace.emit("request_started", sent, **link, payload=payload)
             try:
                 if self.fit_context:
-                    count, limit, budget = fit_generation_budget(self.backend.client, payload)
+                    count, limit, budget = fit_generation_budget(
+                        self.backend.client, payload, self.fit_context_reserve_tokens
+                    )
                     budget_info = dict(prompt_count=count, context_limit=limit,
                                        effective_max_tokens=budget, tokenize_s=perf_counter() - sent)
                     event.update(budget_info)

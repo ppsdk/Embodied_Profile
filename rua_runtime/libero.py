@@ -68,13 +68,15 @@ def main():
     parser.add_argument("--max-tokens", type=int, default=4096)
     parser.add_argument("--fit-context", action="store_true",
                         help="use vLLM /tokenize to cap generation at the remaining context")
+    parser.add_argument("--fit-context-reserve-tokens", type=int, default=0,
+                        help="reserve protocol tokens below the context limit when fitting generation")
     parser.add_argument("--request-timeout-s", type=float, default=180)
     parser.add_argument("--seed", type=int, default=64)
     parser.add_argument("--temperature", type=float, default=1.0)
     parser.add_argument("--top-p", type=float, default=0.95)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    if args.max_calls <= 0 or args.max_tokens <= 0 or not args.request_timeout_s > 0:
+    if args.max_calls <= 0 or args.max_tokens <= 0 or args.fit_context_reserve_tokens < 0 or not args.request_timeout_s > 0:
         parser.error("call and token budgets and request timeout must be positive")
     if args.seed < 0 or not 0 <= args.temperature <= 2:
         parser.error("seed must be non-negative and temperature must be in [0, 2]")
@@ -121,7 +123,8 @@ def main():
         "extra_body": extra_body,
     })
     agent = TurboRUAEpisode(backend, template.read_text(encoding="utf-8"), window=window,
-                            trace=trace, fit_context=args.fit_context)
+                            trace=trace, fit_context=args.fit_context,
+                            fit_context_reserve_tokens=args.fit_context_reserve_tokens)
     context = EpisodeContext(ActionSpec(size=LiberoEnv.ACTION_DIM), cameras=bridge.cameras,
                              control_limit=LiberoEnv.MAX_STEP_N_BY_SUITE[args.suite])
     try:
