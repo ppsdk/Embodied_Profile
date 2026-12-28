@@ -119,6 +119,12 @@ DFlash2 的服务端有效 token 吞吐达到原生的 3.69 倍，decode 时间�
 
 该面板满足继续做受支持集约束的路由分析，尚不满足把 offline CQL 作为主结果的证据门槛。进入 CQL 前需要在同一观测版本上增加分支 rollout，维持两种后端的可解析动作和请求完成率，并在留出初态或第二个模型上比较 episode return、freshness miss、P95 动作就绪时间和 GPU 资源占用。
 
+### Active-history 机制面板
+
+PEAR active-history 使用与 `pear-native` 相同的 40 个 LIBERO 初态、模型 revision、seed、单卡 H200、关闭跨请求 prefix cache 和 16,000 token 请求上限。运行入口为 `--context active`，结果目录为 `bench/scheduler_runs/pear-active/<job-id>/`，完成后用 `scripts/summarize-history-panel.py` 汇总 prompt tokens、保留 turn 数、动作就绪分位数、解析失败、成功率、GPU 利用率和峰值显存。
+
+作业 86399 在第 2 个回合完成后因回放器没有读取 active-history 模式而失败，不能作为实验结果。回放器现已从 trace header 读取 `history_mode`，作业 86435 正在使用修复后的代码重跑同一面板。active-history 的结果在作业完成前不进入论文主表。
+
 ## 回合停止原因
 
 | 方法 | 环境结束 | 动作无效 | 请求失败 | 调用预算耗尽 |
