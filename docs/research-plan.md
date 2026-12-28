@@ -218,6 +218,12 @@ TurboRUA 使用原生解码和通用 n-gram 作为对照。PEAR 使用原生解�
 
 这个顺序避免把一个尚未证明有长期决策价值的问题直接包装成 RL 方法。当前分析未启动 GPU 作业，也没有修改模型权重。
 
+### 2026-12-28 实验更新
+
+PEAR active-history 40 回合机制面板已完成。相对于同一 40 个初态的 full-history native，active-history 将每次调用的 prompt token 从 12,125 降到 11,576，峰值显存从 91.35 GiB 降到 90.83 GiB，GPU 利用率保持在 93.87%。动作就绪 P50/P95 为 10.08/96.15 秒，full-history 为 9.61/94.64 秒。active-history 成功 24/40，full-history 成功 22/40，配对结果有 2 个 active-only 成功，没有 full-only 成功。
+
+这组结果把 QCC 迁移定位为 prompt admission 和显存消融，不把它写成端到端尾延迟加速。CQL 仍未进入主实验。当前下一步是采集同一 observation version 的 native 与 DFlash2 分支，先复核 support-matched bandit 是否留下长期收益缺口，再决定是否训练 CQL。
+
 ## 首个系统实验
 
 先在固定输入上验证运行时开销，再进入 LIBERO 闭环。所有项目 GPU 作业合计最多使用 2 张卡，行为策略采集作业单卡串行运行。
