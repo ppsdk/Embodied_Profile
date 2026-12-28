@@ -94,7 +94,7 @@ The active-history policy is the minimal QCC-inspired optimization. The trace re
 
 The policy keeps the first instruction turn, a suffix of recent turns, and the latest milestone turns. The suffix grows from three to eight turns after the history passes the compression threshold. A milestone is a transition identified by the existing typed-milestone logic, such as a gripper transition or a completed subtask. Evicted turns are represented by the existing compact summary path. The current observation and the immediately preceding action remain in the active suffix.
 
-This policy has three properties required by the closed loop. It does not alter the action schema. It does not delete the trace needed for replay. It can fall back to full or fixed-window history when the Rule Shield predicts that compacted history is unsafe or the remaining slack is sufficient for a full request.
+This policy has three properties required by the closed loop. It does not alter the action schema. It does not delete the trace needed for replay. The scheduler interface exposes full, fixed-window, and active-history choices, so a deployment policy can fall back to a less compact history when the Rule Shield marks active history unsafe or the remaining slack supports a full request.
 
 ### 4.3 Rule Shield
 
