@@ -10,6 +10,7 @@
 | [调度器数据集工具](docs/benchmark-protocol.md#调度器数据集与回放) | 从闭环轨迹和固定输入解码日志构建可审计的 offline scheduler JSONL |
 | [Bandit/Oracle 分析](docs/benchmark-protocol.md#contextual-bandit-与离线-oracle) | 在支持匹配的状态上比较行为策略、contextual bandit 和离线 oracle |
 | [首轮调度分析结果](results/scheduler_behavior_baselines.json) | 真实 observation 对齐后的 LIBERO-40 baseline 汇总 |
+| [PEAR 调度器基线](results/scheduler_pear_baselines.json) | PEAR native 与官方 DFlash2-7 的 LIBERO-40 支持匹配分析 |
 | [PEAR 闭环作业记录](results/scheduler_behavior_jobs.json) | PEAR native 与官方 DFlash2 的两卡闭环强基线作业 |
 | [Linux 单机运行说明](docs/cloud-run.md) | 在一台云服务器上自托管模型、运行仿真与首组对照 |
 | [研究文献](literature-local/README.md) | 多 RUA Direct Action、框架源码与相邻工作 |
