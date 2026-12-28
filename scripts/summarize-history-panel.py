@@ -73,6 +73,8 @@ def summarize_policy(root: Path, label: str) -> dict[str, object]:
         })
     latencies = [latency for episode in episodes for latency in episode["latencies_s"]]
     prompt_values = [episode["prompt_tokens"] for episode in episodes]
+    calls_total = sum(episode["calls"] for episode in episodes)
+    valid_actions_total = sum(episode["valid_actions"] for episode in episodes)
     util_values = [episode["gpu_util_mean_pct"] for episode in episodes
                    if episode["gpu_util_mean_pct"] is not None]
     memory_values = [episode["peak_memory_gib"] for episode in episodes
@@ -85,6 +87,7 @@ def summarize_policy(root: Path, label: str) -> dict[str, object]:
         "success_rate": (sum(episode["success"] for episode in episodes) / len(episodes)
                          if episodes else None),
         "valid_actions": sum(episode["valid_actions"] for episode in episodes),
+        "calls": calls_total,
         "invalid_model_action_episodes": sum(episode["stop_reason"] == "invalid_model_action"
                                                for episode in episodes),
         "request_failure_episodes": sum(episode["stop_reason"] == "model_request_failed"
@@ -100,6 +103,8 @@ def summarize_policy(root: Path, label: str) -> dict[str, object]:
             "mean": fmean(prompt_values) if prompt_values else None,
             "total": sum(prompt_values),
         },
+        "prompt_tokens_per_call": (sum(prompt_values) / calls_total if calls_total else None),
+        "valid_actions_per_call": (valid_actions_total / calls_total if calls_total else None),
         "active_turns_mean": fmean([episode["active_turns_mean"] for episode in episodes
                                     if episode["active_turns_mean"] is not None]) if episodes else None,
         "gpu_util_mean_pct": fmean(util_values) if util_values else None,

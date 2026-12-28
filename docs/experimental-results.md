@@ -123,7 +123,16 @@ DFlash2 的服务端有效 token 吞吐达到原生的 3.69 倍，decode 时间�
 
 PEAR active-history 使用与 `pear-native` 相同的 40 个 LIBERO 初态、模型 revision、seed、单卡 H200、关闭跨请求 prefix cache 和 16,000 token 请求上限。运行入口为 `--context active`，结果目录为 `bench/scheduler_runs/pear-active/<job-id>/`，完成后用 `scripts/summarize-history-panel.py` 汇总 prompt tokens、保留 turn 数、动作就绪分位数、解析失败、成功率、GPU 利用率和峰值显存。
 
-作业 86399 在第 2 个回合完成后因回放器没有读取 active-history 模式而失败，不能作为实验结果。回放器现已从 trace header 读取 `history_mode`，作业 86435 正在使用修复后的代码重跑同一面板。active-history 的结果在作业完成前不进入论文主表。
+作业 86399 在第 2 个回合完成后因回放器没有读取 active-history 模式而失败，不能作为实验结果。回放器现已从 trace header 读取 `history_mode`，作业 86435 已使用修复后的代码完成同一面板。active-history 的正式摘要保存在 `results/active_history_panel.json`。
+
+作业 86435 已完成 40/40 回合，全部 trace replay 通过。PEAR native 与 active-history 的逐初态结果如下。
+
+| history mode | 成功 | 有效动作 | 调用次数 | 每调用 prompt token | 动作就绪 P50/P95（秒） | invalid action 回合 | request failure 回合 | GPU 利用率 | 峰值显存（GiB） |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| full | 22/40 | 424 | 441 | 12,125 | 9.61 / 94.64 | 14 | 3 | 93.73% | 91.35 |
+| active | 24/40 | 454 | 468 | 11,576 | 10.08 / 96.15 | 13 | 1 | 93.87% | 90.83 |
+
+每调用 prompt token 减少 4.5%，峰值显存降低约 0.52 GiB，GPU 利用率基本不变。动作就绪 P50 和 P95 没有降低，active-history 的成功差异来自两个 active-only 成功回合，配对结果中没有 full-only 成功回合。由于 active-history 改变了后续观测和回合长度，不能把这两个成功回合解释成历史策略的因果提升。该结果支持把 active-history 保留为轻量 prompt admission 与显存消融，暂不把它写成主要加速来源，也不把 QCC 的 kernel 或 KV 压缩收益归因到本项目。
 
 ## 回合停止原因
 

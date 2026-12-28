@@ -1,6 +1,6 @@
 # Adaptive Inference for Long-Reasoning Direct-Action Agents
 
-This is a content-first manuscript draft. Numbers marked as verified are reproduced from the current repository records. The active-history mechanism and the offline CQL comparison remain planned until their closed-loop evaluations are complete.
+This is a content-first manuscript draft. Numbers marked as verified are reproduced from the current repository records. The active-history panel is complete. The offline CQL comparison remains pending matched-observation branch rollouts.
 
 ## Abstract
 
@@ -150,11 +150,15 @@ Combining the PEAR behavior traces yields 861 transitions across 818 exact obser
 
 These numbers establish backend-dependent state variation, but they do not establish long-horizon offline RL value. The oracle is a per-state observed upper bound and cannot be stitched into an episode. The CQL main result remains pending matched-observation branch rollouts.
 
-## 7. Planned Analyses and Falsification Tests
+### 6.4 Active-history panel
 
-The first active-history experiment compares full history, the existing fixed window, and active history on the same PEAR or TurboRUA development panel. It records prompt tokens, action validity, action-ready tails, success, GPU utilization, and peak memory. The result has two interpretations.
+The PEAR-40 active-history panel completed all 40 paired initial states with replay-valid traces. Active history reduced prompt tokens per request from 12,125 to 11,576 and peak memory from 91.35 to 90.83 GiB, while average GPU utilization remained 93.73% versus 93.87%. It produced 24/40 successful episodes compared with 22/40 for full history, with 13 versus 14 invalid-action episodes and 1 versus 3 request failures. Action-ready P50/P95 were 10.08/96.15 s for active history and 9.61/94.64 s for full history.
 
-If active history reduces prompt and tail latency while preserving action validity and success, it becomes a runtime optimization inside the main scheduler. If it reduces latency but increases invalid actions or task failures, it remains a measured failure boundary and the main claim stays focused on freshness-aware backend routing. If it matches the fixed window on all metrics, it is removed from the main method and retained only as a negative control.
+The panel supports active history as a low-risk prompt-admission and memory ablation. It does not support a tail-latency speedup claim. Because the policy changes subsequent observations and episode lengths, the two active-only successes are reported as paired observations rather than as a causal success improvement. QCC's kernel-level compression and host-memory KV management remain outside the evaluated method.
+
+## 7. Analyses and Falsification Tests
+
+The active-history experiment is complete on the PEAR-40 development panel. It reduces prompt tokens per request and peak memory while leaving action-ready tail latency unchanged within this panel. It remains a mechanism ablation and a candidate scheduler action, while the main claim stays focused on freshness-aware backend routing.
 
 The CQL claim has three gates. First, at least two reliable actions must be observed at the same observation version. Second, contextual bandit must leave a stable long-horizon gap on held-out states. Third, Rule+CQL must preserve native success within a predeclared tolerance while reducing tail latency or GPU cost. Failure of any gate changes the paper to a risk-aware state-conditioned routing paper with CQL as an ablation.
 
