@@ -26,7 +26,7 @@
       "status_at_submission": "PENDING"
     }
   ],
-  "result_status": "not_available",
+  "result_status": "available",
   "resubmission": {
     "submitted_at": "2026-12-26T20:50:00+08:00",
     "reason": "PEAR /tokenize rejected 260k context inherited from TurboRUA",
@@ -105,5 +105,45 @@
         }
       ]
     }
+  },
+  "actual_runs": {
+    "native": {
+      "job_id": "83868",
+      "output": "bench/scheduler_behavior/pear-native",
+      "episodes": 40,
+      "successes": 22,
+      "context_limit": 32768,
+      "request_max_tokens": 16000,
+      "status": "completed"
+    },
+    "dflash": {
+      "job_id": "83869",
+      "output": "bench/scheduler_behavior/pear-dflash-7",
+      "episodes": 40,
+      "successes": 23,
+      "context_limit": 32768,
+      "request_max_tokens": 16000,
+      "status": "completed"
+    },
+    "repair": {
+      "job_id": "86302",
+      "policy": "pear-dflash-7",
+      "output": "bench/scheduler_runs/pear-dflash-7/86302/005_libero_goal-4-42.*",
+      "episodes": 1,
+      "successes": 1,
+      "status": "completed",
+      "reason": "replaced the zero-byte ordinal-5 JSON left by the previous skip-existing run"
+    }
+  },
+  "analysis": {
+    "dataset_rows": 861,
+    "states": 818,
+    "same_state_multi_action": 43,
+    "test_states": 130,
+    "bandit_support_states": 66,
+    "bandit_mean_action_ready_s": 13.279616766476206,
+    "oracle_mean_action_ready_s": 13.255159314174856,
+    "native_common_support_mean_action_ready_s": 48.16063348328074,
+    "cql_status": "not_started"
   }
 }

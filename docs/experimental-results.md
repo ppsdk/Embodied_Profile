@@ -106,6 +106,19 @@ DFlash2 的服务端有效 token 吞吐达到原生的 3.69 倍，decode 时间�
 
 下一项应在相同 LIBERO 控制协议上做原生与 DFlash2 的闭环成功率、动作延迟和失败原因配对，重点检查多模态草稿输入和基座 checkpoint 的兼容性。[PEAR 部署说明](https://github.com/mit-han-lab/pear/blob/ee0deca897028af5979226733fbb47ee6135cf7b/examples/models/qwen3_8_27b_pear/deploy/README.md)
 
+## PEAR 闭环行为策略面板
+
+在同一 LIBERO-40 初态面板、同一 PEAR 权重、同一聊天模板和同一随机种子下，分别运行 PEAR 原生后端与官方 DFlash2-7 后端。两种策略均使用一张 H200 分区 GPU，服务端并发为 1，关闭跨请求 prefix cache，记录真实 observation hash、动作解析、请求完成、动作就绪时间和 NVML 采样。补齐了 DFlash2 面板中一个零字节的第 5 条结果文件，并以原子写入后的完整 JSONL 重新计算摘要。
+
+| 行为策略 | 完整回合 | 成功 | 有效动作 | 动作无效回合 | 请求失败回合 | 动作就绪 P50（秒） | 动作就绪 P95（秒） |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| PEAR native | 40 | 22 | 424 | 14 | 3 | 9.665 | 93.068 |
+| PEAR DFlash2-7 | 40 | 23 | 405 | 12 | 3 | 3.935 | 25.590 |
+
+真实 observation hash 对齐后得到 861 个 transition、818 个状态和 43 个严格同状态多行为状态。测试划分包含 130 个状态，support-matched contextual bandit 覆盖 66 个状态。共同支持集上，native 的平均动作就绪时间为 48.161 秒，bandit 为 13.280 秒，逐状态 observed oracle 为 13.255 秒。oracle 只使用每个状态已经观测到的结果，不能拼接成一条长期闭环轨迹。Bandit 与 oracle 的接近说明 PEAR 面板目前主要证明了后端选择信号，尚未提供 CQL 长期收益证据。[PEAR 调度器基线](../results/scheduler_pear_baselines.json)
+
+该面板满足继续做受支持集约束的路由分析，尚不满足把 offline CQL 作为主结果的证据门槛。进入 CQL 前需要在同一观测版本上增加分支 rollout，维持两种后端的可解析动作和请求完成率，并在留出初态或第二个模型上比较 episode return、freshness miss、P95 动作就绪时间和 GPU 资源占用。
+
 ## 回合停止原因
 
 | 方法 | 环境结束 | 动作无效 | 请求失败 | 调用预算耗尽 |

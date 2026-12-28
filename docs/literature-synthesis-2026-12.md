@@ -16,6 +16,16 @@
 
 ## 最近的相邻顶会工作
 
+### 2026 年会务页面新增核验
+
+ICML 2026 的 **VLA-ATTC** 使用不确定性触发的 cognitive clutch，在需要时生成候选动作并由 Relative Action Critic 选择，摘要报告 LIBERO-LONG 失败率下降。它把自适应计算放在候选动作和相对评价上，项目的差异需要落在冻结 Direct-Action RUA 的 runtime backend、观测版本有效性和动作新鲜度约束。[ICML 官方页面](https://icml.cc/virtual/2026/poster/61157) · [OpenReview](https://openreview.net/forum?id=tAqHcMkhy7)
+
+ICML 2026 的 **AdaNav** 通过 Action Entropy 触发不确定性自适应推理，并采用 Heuristics-to-RL 训练 difficulty-aware reasoning policy。它说明“启发式初始化再用 RL 调整推理开关”已有具身推理先例，项目需要用长期闭环 return 和 support-matched bandit 证明 runtime scheduler 的额外价值。[ICML 官方页面](https://icml.cc/virtual/2026/poster/61535) · [OpenReview](https://openreview.net/forum?id=p8vZ7TuyKm)
+
+ICML 2026 的 **SpecPrune-VLA** 使用空间时间一致性、动作级静态剪枝和层级动态剪枝，摘要报告 LIBERO 仿真最高 1.57 倍加速。它是视觉 token 计算削减的强邻居，不能直接替代对后端选择、动作解析可靠性和过期动作的系统评测。[ICML 官方页面](https://icml.cc/virtual/2026/poster/64525) · [OpenReview](https://openreview.net/forum?id=MjE62ZnpRH)
+
+ICLR 2026 的 **SP-VLA** 将模型调度和 token pruning 结合，**OneTwoVLA** 在同一模型内自适应切换显式推理与动作生成。两项工作都把自适应性放入模型或视觉 token 路径，项目需要固定模型权重，把贡献边界保持在 serving runtime 和闭环 freshness 账本。[SP-VLA 官方页面](https://iclr.cc/virtual/2026/poster/10009455) · [OpenReview](https://openreview.net/forum?id=RwdGIIjPlC) · [OneTwoVLA 官方页面](https://iclr.cc/virtual/2026/poster/10006973) · [OpenReview](https://openreview.net/forum?id=tWMfhoP3as)
+
 | 工作 | 正式来源 | 已核验机制 | 对本项目的含义 |
 |---|---|---|---|
 | **OREO** | Findings of ACL 2025， [ACL Anthology](https://aclanthology.org/2025.findings-acl.464/) | Offline RL 同时学习策略和值函数，摘要报告了 GSM8K、MATH 和 ALFWorld，多步稀疏奖励是主要动机 | “offline RL 用于长推理或具身任务”本身不能作为新意。需要把 RL 对象限定为冻结 RUA 上的 runtime action，并证明长期闭环收益 |

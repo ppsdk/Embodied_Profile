@@ -1,0 +1,99 @@
+{
+  "config": {
+    "train_split": "train",
+    "eval_split": "test",
+    "success_bonus": 10.0,
+    "latency_weight": 1.0,
+    "oracle_definition": "best observed action per state"
+  },
+  "coverage": {
+    "rows": 861,
+    "states": 818,
+    "same_state_multi_action": 43,
+    "multi_action_rows": 86,
+    "multi_action_fraction": 0.05256723716381418,
+    "state_hash_mismatch_groups": 0
+  },
+  "native": {
+    "rows": 68,
+    "states": 68,
+    "mean_utility": 0.00012542738067898758,
+    "mean_action_ready_s": 23.20289144027405,
+    "p95_action_ready_s": 108.88388675451279,
+    "selected_actions": {
+      "native+kv-recompute": 68
+    },
+    "support_matched_states": 68,
+    "support_fraction": 0.5230769230769231
+  },
+  "bandit": {
+    "rows": 66,
+    "states": 66,
+    "mean_utility": 0.08866852456468599,
+    "mean_action_ready_s": 13.279616766476206,
+    "p95_action_ready_s": 52.88139110710472,
+    "selected_actions": {
+      "dflash-7+kv-recompute": 57,
+      "native+kv-recompute": 9
+    },
+    "support_matched_states": 66,
+    "unsupported_states": 64,
+    "support_fraction": 0.5076923076923077
+  },
+  "common_support": {
+    "states": 66,
+    "native": {
+      "rows": 16,
+      "states": 16,
+      "mean_utility": -1.0645732295447186,
+      "mean_action_ready_s": 48.16063348328074,
+      "p95_action_ready_s": 112.32370839174837,
+      "selected_actions": {
+        "native+kv-recompute": 16
+      }
+    },
+    "oracle": {
+      "rows": 66,
+      "states": 66,
+      "mean_utility": 0.08944671622881986,
+      "mean_action_ready_s": 13.255159314174856,
+      "p95_action_ready_s": 52.88139110710472,
+      "selected_actions": {
+        "dflash-7+kv-recompute": 56,
+        "native+kv-recompute": 10
+      }
+    }
+  },
+  "oracle": {
+    "rows": 130,
+    "states": 130,
+    "mean_utility": 0.22316216325220198,
+    "mean_action_ready_s": 14.027863046680126,
+    "p95_action_ready_s": 64.25213199481368,
+    "selected_actions": {
+      "dflash-7+kv-recompute": 68,
+      "native+kv-recompute": 62
+    },
+    "long_horizon_success_valid": false
+  },
+  "behavior_policies": {
+    "dflash-7+kv-recompute": {
+      "rows": 420,
+      "states": 420,
+      "mean_utility": 0.3078404821616612,
+      "mean_action_ready_s": 7.461205878771014,
+      "p95_action_ready_s": 26.179389336146414,
+      "episodes": 40,
+      "episode_success_rate": 0.575
+    },
+    "native+kv-recompute": {
+      "rows": 441,
+      "states": 441,
+      "mean_utility": -0.09120044350414308,
+      "mean_action_ready_s": 22.438841388092975,
+      "p95_action_ready_s": 94.63503471389413,
+      "episodes": 40,
+      "episode_success_rate": 0.55
+    }
+  }
+}

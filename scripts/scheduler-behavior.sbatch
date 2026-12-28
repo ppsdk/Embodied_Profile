@@ -17,7 +17,16 @@
 set -euo pipefail
 umask 077
 
+# Submit from a staged, immutable project snapshot on shared storage.
+if [[ -z "${SLURM_STEP_ID:-}" || "$SLURM_STEP_ID" == batch ]]; then
+    exec srun --ntasks=1 bash "$PWD/scripts/scheduler-behavior.sbatch" "$@"
+fi
 policy=${1:-}
+ordinal_filter=${2:-all}
+if (( $# > 2 )) || [[ ! "$ordinal_filter" =~ ^(all|[1-9]|[1-3][0-9]|40)$ ]]; then
+    echo "expected optional LIBERO panel ordinal 1..40 or all" >&2
+    exit 2
+fi
 case "$policy" in
     native|ngram-4)
         family=turbo
@@ -57,10 +66,13 @@ model="$work/models/$model_revision"
 draft="$work/models/pear-dflash2-25ecb81d5f895f0787e3d4c4cda836e064a2867f"
 engine="$work/envs/engine/bin"
 sim="$work/envs/libero/bin/python"
-dest="$shared/bench/scheduler_behavior/$policy"
+dest="$shared/bench/scheduler_runs/$policy/$SLURM_JOB_ID"
 
-mkdir -p "$project" "$local_out" "$dest" "$shared/logs"
-tar -xf "$shared/stage/scheduler-behavior-project.tar" -C "$project"
+mkdir -p "$project" "$local_out" "$shared/bench/scheduler_runs/$policy"
+mkdir "$dest"
+sha256sum -c snapshot.sha256 > "$dest/verified.log"
+cp snapshot.sha256 "$dest/"
+cp -r rua_runtime scripts configs "$project/"
 cd "$project"
 
 export PATH="$engine:$PATH" NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost
@@ -143,10 +155,6 @@ run_episode() {
     local suite=$1 task_id=$2 trial_id=$3 ordinal=$4
     local stem
     stem=$(printf "%03d_%s-%s-%s" "$ordinal" "$suite" "$task_id" "$trial_id")
-    if [[ -e "$dest/$stem.json" ]]; then
-        echo "SKIP existing $stem"
-        return
-    fi
     echo "START $policy $stem $(date -Is)"
     curl -fsS "$url/metrics" > "$local_out/$stem.before.metrics"
     bash scripts/run-libero.sh --endpoint "$url/v1" --suite "$suite" --task-id "$task_id" --trial-id "$trial_id" \
@@ -158,12 +166,18 @@ run_episode() {
         --output "$local_out/$stem.json" --trace "$local_out/$stem.jsonl"
     curl -fsS "$url/metrics" > "$local_out/$stem.after.metrics"
     "$sim" -m rua_runtime.replay "$local_out/$stem.jsonl" > "$local_out/$stem.replay.json"
-    cp "$local_out/$stem".* "$dest/"
+    for ext in before.metrics after.metrics jsonl replay.json json; do
+        [[ -s "$local_out/$stem.$ext" ]] || exit 1
+        cp "$local_out/$stem.$ext" "$dest/$stem.$ext.part"
+        mv "$dest/$stem.$ext.part" "$dest/$stem.$ext"
+    done
 }
 
 ordinal=1
 while IFS=$'\t' read -r suite task_id trial_id; do
-    run_episode "$suite" "$task_id" "$trial_id" "$ordinal"
+    if [[ "$ordinal_filter" == all || "$ordinal_filter" == "$ordinal" ]]; then
+        run_episode "$suite" "$task_id" "$trial_id" "$ordinal"
+    fi
     ordinal=$((ordinal + 1))
 done < "$local_out/episodes.tsv"
 
