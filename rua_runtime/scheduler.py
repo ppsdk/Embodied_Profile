@@ -34,8 +34,8 @@ class SchedulerAction:
             raise ValueError("ngram requires a positive draft_tokens value")
         if self.backend is Backend.DFLASH and self.draft_tokens == 0:
             raise ValueError("dflash requires a positive draft_tokens value")
-        if self.kv_mode not in {"recompute", "prefix"}:
-            raise ValueError("kv_mode must be recompute or prefix")
+        if self.kv_mode not in {"recompute", "prefix", "active"}:
+            raise ValueError("kv_mode must be recompute, prefix, or active")
 
     @property
     def action_id(self) -> str:
@@ -93,15 +93,21 @@ class RuleShield:
             reasons.append("backend_unavailable")
         if action.backend is not Backend.NATIVE and state.get("speculation_supported") is False:
             reasons.append("speculation_unsupported")
+        if action.kv_mode == "active" and state.get("active_history_supported") is False:
+            reasons.append("active_history_unsupported")
 
         slack = state.get("deadline_slack_s")
-        if isinstance(slack, (int, float)) and slack <= 0 and action.backend is not Backend.NATIVE:
+        if isinstance(slack, (int, float)) and slack <= 0 and (
+            action.backend is not Backend.NATIVE or action.kv_mode == "active"
+        ):
             reasons.append("deadline_miss")
 
         budget = state.get("memory_budget_gib")
         used = state.get("memory_used_gib")
         if isinstance(budget, (int, float)) and isinstance(used, (int, float)):
-            if used >= budget * self.memory_watermark and action.backend is not Backend.NATIVE:
+            if used >= budget * self.memory_watermark and (
+                action.backend is not Backend.NATIVE or action.kv_mode == "active"
+            ):
                 reasons.append("memory_watermark")
 
         return ShieldDecision(action, not reasons, tuple(reasons))

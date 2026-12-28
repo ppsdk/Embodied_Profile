@@ -53,7 +53,7 @@ def main():
     parser.add_argument("--trial-id", type=int, choices=range(50), default=28)
     parser.add_argument("--endpoint", default="http://127.0.0.1:8000/v1")
     parser.add_argument("--model", default=MODEL, help="model id exposed by the server")
-    parser.add_argument("--context", choices=("full", "window"), default="window")
+    parser.add_argument("--context", choices=("full", "window", "active"), default="window")
     parser.add_argument("--behavior-policy", default="native",
                         help="label the behavior policy used to produce this trace")
     parser.add_argument("--trace", type=Path, help="write a frozen episode as JSONL, including images")
@@ -94,7 +94,7 @@ def main():
     bridge = LiberoEpisode(LiberoEnv(args.suite, args.task_id, args.trial_id))
     template = Path(turborua.__file__).parent / "envs" / "system_prompt.md"
     window = None
-    if args.context == "window":
+    if args.context in {"window", "active"}:
         window = ContextWindowConfig(
             keep_first=1, keep_recent=3, compact_evicted=True,
             trigger_turns=20, max_milestones=4, typed_milestones=True,
@@ -124,7 +124,8 @@ def main():
     })
     agent = TurboRUAEpisode(backend, template.read_text(encoding="utf-8"), window=window,
                             trace=trace, fit_context=args.fit_context,
-                            fit_context_reserve_tokens=args.fit_context_reserve_tokens)
+                            fit_context_reserve_tokens=args.fit_context_reserve_tokens,
+                            history_mode="active" if args.context == "active" else "static")
     context = EpisodeContext(ActionSpec(size=LiberoEnv.ACTION_DIM), cameras=bridge.cameras,
                              control_limit=LiberoEnv.MAX_STEP_N_BY_SUITE[args.suite])
     try:

@@ -37,6 +37,10 @@ class SchedulerPrimitiveTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             SchedulerAction.parse("dflash-7+kv-unknown")
 
+    def test_active_history_is_a_valid_native_runtime_action(self):
+        action = SchedulerAction(Backend.NATIVE, kv_mode="active")
+        self.assertEqual(SchedulerAction.parse(action.action_id), action)
+
     def test_rule_shield_blocks_unsafe_speculation_but_keeps_native(self):
         shield = RuleShield(memory_watermark=0.9)
         state = {
@@ -81,6 +85,13 @@ class SchedulerPrimitiveTest(unittest.TestCase):
 
 
 class SchedulerDatasetTest(unittest.TestCase):
+    def test_active_behavior_maps_to_active_history_action(self):
+        builder = load_script("build-scheduler-dataset.py")
+        self.assertEqual(
+            builder.behavior_action({"behavior_policy": "pear-active"}).action_id,
+            "native+kv-active",
+        )
+
     def test_episode_rows_only_assign_terminal_success_and_split_by_episode(self):
         builder = load_script("build-scheduler-dataset.py")
         episode = {

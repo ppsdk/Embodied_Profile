@@ -17,6 +17,7 @@ from turborua.agent_loop.context_window import (
 )
 from turborua.agent_loop.protocol import JsonBlockProtocol
 
+from .history import select_active_turns
 from .trace import EpisodeTrace
 
 
@@ -64,10 +65,20 @@ def model_action(response, schema):
     return action, assistant
 
 
-def build_history(system, turns, milestone_kinds, window):
+def build_history(system, turns, milestone_kinds, window, *, history_mode="static"):
     """Render both live and frozen histories with the same compaction rule."""
     kept = list(range(len(turns)))
-    if window is not None and window.should_compress(len(turns), 0):
+    if history_mode == "active":
+        kept = select_active_turns(
+            len(turns),
+            milestone_kinds,
+            keep_first=1,
+            min_recent=3,
+            max_recent=8,
+            trigger_turns=10,
+            max_milestones=4,
+        )
+    elif window is not None and window.should_compress(len(turns), 0):
         # The initial observation has no preceding state transition.
         kinds = [None, *milestone_kinds[:max(0, len(turns) - 1)]]
         if window.typed_milestones:
@@ -117,13 +128,16 @@ class TurboRUAEpisode:
 
     def __init__(self, backend, prompt, *, window: ContextWindowConfig | None,
                  trace: EpisodeTrace | None = None, fit_context=False,
-                 fit_context_reserve_tokens=0):
+                 fit_context_reserve_tokens=0, history_mode="static"):
         self.backend = backend
         self.prompt = prompt
         self.window = window
         self.trace = trace
         self.fit_context = fit_context
         self.fit_context_reserve_tokens = max(0, int(fit_context_reserve_tokens))
+        if history_mode not in {"static", "active"}:
+            raise ValueError("history_mode must be static or active")
+        self.history_mode = history_mode
 
     def run_episode(self, context, bridge, *, limits, cancel, workspace, tools):
         return self._run(bridge, limits, cancel)
@@ -142,6 +156,7 @@ class TurboRUAEpisode:
             trace.start(started, system=system, instruction=result["instruction"],
                         prompt_sha256=hashlib.sha256(self.prompt.encode("utf-8")).hexdigest(),
                         cameras=bridge.cameras, schema=bridge.schema,
+                        history_mode=self.history_mode,
                         window=asdict(self.window) if self.window else None)
             observation = trace.observation(observed_at, 1, result)
         turns = []
@@ -169,7 +184,10 @@ class TurboRUAEpisode:
             prep_start = perf_counter()
             user = user_message(result, bridge.cameras)
             image_ready = perf_counter()
-            messages, kept = build_history(system, turns, milestone_kinds, self.window)
+            messages, kept = build_history(
+                system, turns, milestone_kinds, self.window,
+                history_mode=self.history_mode,
+            )
             history_ready = perf_counter()
             messages.append(user)
             payload = self.backend.request_settings([])
@@ -291,9 +309,13 @@ class TurboRUAEpisode:
                 milestone_kinds.append(kind)
         else:
             reason = "episode_over"
+        if self.window is None:
+            context_mode = "full"
+        else:
+            context_mode = self.history_mode
         summary = {"stop_reason": reason, "calls": calls,
                    "success": bool(result["done"] and sum(result["rewards"]) > 0),
-                   "executed_steps": executed, "context_mode": "full" if self.window is None else "window"}
+                   "executed_steps": executed, "context_mode": context_mode}
         if trace is not None:
             trace.emit("episode_end", perf_counter(), **summary)
             # A budget or cancellation can leave the last frame without a request.

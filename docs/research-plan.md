@@ -44,6 +44,14 @@ slack = deadline - current_time - estimated_remaining_service_time
 
 如果最终只能实现外层请求编排，论文应称为 inference orchestration。如果实现了后端 KV 和阶段级抢占，才使用 inference runtime 或 serving runtime 的强表述。
 
+### QCC 的最小迁移
+
+QCC 对本项目最适合迁移的部分是“完整历史”和“活跃 prompt state”分离的抽象。第一版只实现 prompt-history admission，不移植 QCC 的 head-wise attention 选择、Triton kernel 或 host-memory KV 页管理。
+
+`active` 历史模式保留任务指令、最近动作转移和最新 milestone，在回合变长时将最近历史保留量从 3 个 turn 增长到最多 8 个 turn。被淘汰的历史仍保留在 trace，并通过已有 compact message 路径参与审计和回放。当前观测和前一动作始终位于 active suffix 中。Rule Shield 可以在 freshness slack 不足、版本不匹配或 active history 风险不可控时回退到 full 或 fixed-window history。
+
+这个迁移保持主线不变。QCC 只提供 bounded active state 的系统启发，论文主张仍然是 observation-freshness-aware adaptive inference。它的判别实验是 full history、fixed window 和 active history 的同初态配对比较，测量 prompt tokens、action-ready P50/P95、解析失败、任务成功、GPU utilization 和峰值显存。若 active history 只降低 token 而损害动作有效率，它作为失败边界保留，不进入主方法。
+
 ### 数据和 RL 路线
 
 调度器不需要人工标注数据。现有 800 个 TurboRUA 闭环回合、PEAR 和 TurboRUA 的固定输入解码记录可以作为状态分布和系统成本的种子，但不足以直接训练最终策略。训练数据应通过同一仿真状态的分支 rollout 自动生成。
@@ -63,7 +71,7 @@ G(s, a) = task_success - λ_latency · normalized_latency
 2. **离线价值模型**。用状态特征和候选动作训练小型 Q 或 value 模型，使用任务和初态留出集检验泛化。线上只选择预测下界安全的动作，其余回退到原生策略。
 3. **受约束 RL**。把调度器放进 LIBERO 环境，用带 action mask 的 PPO 或 actor-critic 优化 `G`，并约束成功率不低于原生策略的预设下界。RL 训练的是小型 scheduler，TurboRUA 和 PEAR 保持冻结。
 
-当前不建议直接对 4B 或 27B RUA 做 RL。TurboRUA 官方 RL 配方使用单个 8×A100 节点，PEAR 官方 LIBERO RL 配方使用 32 个节点。它们可复用环境、rollout 和奖励实现，硬件规模不适合本项目的 3 卡约束。Fast-RUA 的 `rl/` 也提供 LIBERO 上的 GRPO 训练和奖励代码，适合作为环境与奖励接口参考。调度器本身使用小型离散策略，优先采用 [Stable-Baselines3 PPO](https://github.com/DLR-RM/stable-baselines3) 或本地 PyTorch actor-critic。`verl` 适合作为后续 scheduler policy 的训练后端，但第一阶段用小型策略网络更容易隔离系统收益。[TurboRUA RL](https://github.com/Littleor/TurboRUA/tree/main/examples/rl) · [PEAR RL](https://github.com/mit-han-lab/pear/tree/78dd35ea0d22f482785fc0a437306631407d8364/examples/models/qwen3_8_27b_pear/train) · [Fast-RUA RL](https://github.com/roboterax/Fast-RUA/tree/main/rl) · [verl](https://github.com/verl-project/verl)
+当前不建议直接对 4B 或 27B RUA 做 RL。TurboRUA 官方 RL 配方使用单个 8×A100 节点，PEAR 官方 LIBERO RL 配方使用 32 个节点。它们可复用环境、rollout 和奖励实现，硬件规模不适合本项目的最多 2 张卡约束。Fast-RUA 的 `rl/` 也提供 LIBERO 上的 GRPO 训练和奖励代码，适合作为环境与奖励接口参考。调度器本身使用小型离散策略，优先采用 [Stable-Baselines3 PPO](https://github.com/DLR-RM/stable-baselines3) 或本地 PyTorch actor-critic。`verl` 适合作为后续 scheduler policy 的训练后端，但第一阶段用小型策略网络更容易隔离系统收益。[TurboRUA RL](https://github.com/Littleor/TurboRUA/tree/main/examples/rl) · [PEAR RL](https://github.com/mit-han-lab/pear/tree/78dd35ea0d22f482785fc0a437306631407d8364/examples/models/qwen3_8_27b_pear/train) · [Fast-RUA RL](https://github.com/roboterax/Fast-RUA/tree/main/rl) · [verl](https://github.com/verl-project/verl)
 
 ### Rule shield 加离线 RL
 
@@ -116,7 +124,7 @@ utility = task_success - cost
 | 具身闭环 OOD | LIBERO-Plus 和 LIBERO-Para，按任务族留出 | 方法是否适应相机扰动、指令改写和未见状态 | 成功率差、P95、回退率、动作新鲜度 |
 | 系统压力 | 从闭环轨迹生成的 trace replay，扫描并发、到达间隔、上下文长度和 freshness budget | 方法是否真正优化 serving，而不是只适应某个任务 | deadline miss、队列延迟、GPU 时间、利用率、显存、吞吐 |
 
-PEAR 适配器优先覆盖 LIBERO、LIBERO-Plus 和 trace replay。TurboRUA 先覆盖 LIBERO400 与 LIBERO-Plus，再进行同一调度器的跨模型迁移。若 RoboDojo 的 PEAR 环境能在 3 卡限制内稳定运行，将作为第四个具身负载。它用于验证跨环境迁移，不改变前三个主结果的分母。
+PEAR 适配器优先覆盖 LIBERO、LIBERO-Plus 和 trace replay。TurboRUA 先覆盖 LIBERO400 与 LIBERO-Plus，再进行同一调度器的跨模型迁移。若 RoboDojo 的 PEAR 环境能在最多 2 张卡的限制内稳定运行，将作为第四个具身负载。它用于验证跨环境迁移，不改变前三个主结果的分母。
 
 主比较表包含 Native、固定 DFlash2、固定 heuristic、contextual bandit、IQL、CQL、Rule+CQL 和离线 oracle。Online PPO 只作为仿真样本效率对照，报告相同环境交互预算下的结果。Rule+CQL 是主方法，CQL without shield 和 Rule-only 说明各组件的独立贡献。
 

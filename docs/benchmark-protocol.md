@@ -13,7 +13,7 @@
 
 ## 复现
 
-在现有 TurboRUA 部署节点运行。PEAR 使用原始 BF16 权重，下载脚本会校验两个分片的 SHA-256。共享目录需包含 `scripts/decode.sbatch`、`scripts/decode-bench.py`、`rua_runtime/*.py` 以及 CPU 作业生成的 `panel/`。输入目录为已完成的 `bench/libero400_3gpu/`。在仓库根目录准备独立批次，先检查节点上已分配及排队的 GPU 作业，确保项目合计最多 3 张。
+在现有 TurboRUA 部署节点运行。PEAR 使用原始 BF16 权重，下载脚本会校验两个分片的 SHA-256。共享目录需包含 `scripts/decode.sbatch`、`scripts/decode-bench.py`、`rua_runtime/*.py` 以及 CPU 作业生成的 `panel/`。输入目录为已完成的 `bench/libero400_3gpu/`。在仓库根目录准备独立批次，先检查节点上已分配及排队的 GPU 作业，确保项目合计最多 2 张。
 
 ```bash
 hostname
@@ -95,6 +95,12 @@ schema version 2 的每行包含 `state`、`action`、`next_state_key`、`done`�
 分析脚本报告三类结果。Native 是固定行为策略基线。Contextual bandit 在训练 split 上按离散状态上下文估计 action utility，并且只在测试状态实际观测到所选 action 时计入 support-matched 结果。Offline oracle 逐状态选择已观测 utility 最高的 action，因此只代表 observed-outcome 上界，不能作为可部署策略。`same_state_multi_action`、`support_fraction` 和 `unsupported_states` 必须与收益一起报告。
 
 utility 默认使用 `10 × terminal_success - normalized_latency`。这只是 coverage 分析的统一标尺，不是最终 CQL reward。若 oracle 相对 Native 没有稳定上界，或 bandit 已达到 oracle，停止扩展 CQL，收窄为规则/状态条件路由问题。只有在多 action coverage 足够、oracle 有上界且 bandit 留出表现低于 oracle 时，才进入 CQL。
+
+### Active-history 机制对照
+
+QCC 的最小迁移在本项目中定义为 prompt-level active history。它不改变模型权重、动作 schema 或完整 trace，只改变下一次请求中哪些历史 turn 以原文和图像形式保持 active。首轮指令、当前 observation、最近动作以及最新 milestone 保留，较早历史使用已有 compact message 表示。该模式通过 `--context active` 进入运行时。
+
+active history 是机制对照和候选 scheduler action，不直接等同于 QCC 的 attention kernel。论文主结果必须单独报告 full history、fixed window 和 active history，避免把减少 prompt tokens 误写成 GPU KV compression。只有在同初态配对中同时降低 action-ready tail、保持 parse success 和 task success 后，才把它纳入 Rule+CQL 的主方法。
 
 2026-12-25 的首轮 TurboRUA-4B LIBERO-40 采集得到 80 条真实回合。Native 成功 27/40，ngram-4 成功 12/40。Native 记录 6 次 invalid-model-action 和 2 次 model-request-failed，ngram-4 记录 23 次 invalid-model-action 和 1 次 model-request-failed。调度数据集包含 1,037 个 transition、993 个 exact-observation 状态和 44 个严格同状态多 action 状态。测试 split 的 support-matched contextual bandit 覆盖 95/160 个状态，bandit 与 state-wise observed oracle 的共同支持集平均动作就绪时间分别为 5.31 秒和 5.14 秒。这个 oracle 只表示逐状态的 observed-outcome 上界，不能拼接成一条真实长期回合，也不能作为 CQL 已经有效的证据。原始汇总保存在 `results/scheduler_behavior_collection.json`、`results/scheduler_behavior_baselines_nominal.json` 和正式 exact-match 汇总 `results/scheduler_behavior_baselines.json`。
 

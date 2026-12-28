@@ -92,6 +92,9 @@ def replay(path, *, on_request=None):
     """Verify a trace offline. The optional callback receives (turn number, request body)."""
     header, turns, end = read_trace(path)
     window = restore_window(header["window"])
+    history_mode = header.get("history_mode", "static")
+    if history_mode not in {"static", "active"}:
+        raise ValueError(f"unsupported history mode {history_mode!r}")
     history = []
     milestones = []
     calls = steps = 0
@@ -111,7 +114,10 @@ def replay(path, *, on_request=None):
         state = observation["state"]
         if user["content"][0]["text"] != JsonBlockProtocol.turn_text(state, REMINDER):
             raise ValueError(f"state mismatch at turn {number}")
-        messages, kept = build_history(header["system"], history, milestones, window)
+        messages, kept = build_history(
+            header["system"], history, milestones, window,
+            history_mode=history_mode,
+        )
         messages.append(user)
         boundary = turn["history_ready"]
         if boundary["completed_turns"] != len(history) or boundary["kept_turns"] != [i + 1 for i in kept]:

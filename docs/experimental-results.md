@@ -155,7 +155,7 @@ Full 的 24 次请求失败都发生在生成前的上下文检查。23 次发�
 
 LIBERO400 使用 TurboRUA 官方清单。模型为 `336labs/Qwen3.5-4B-TurboRUA-RL`，版本 `3bb3181240c1289d6ff1eb8726b625e2a1b71ec8`。采样起始 seed 64，temperature 1.0，top-p 0.95。每回合最多 80 次调用，单轮最多生成 64,000 token，按 260,096 token 的上下文余量动态缩减。vLLM 0.28.0 开启 prefix cache，每个分片内跨回合共用服务。GPU 运行模型，LIBERO 在 CPU 上仿真。[官方清单](https://github.com/Littleor/TurboRUA/blob/ad52e0e4eb92aebdc8c2e28c71e3942529e300df/turborua/envs/libero/configs/subset_400.json) · [本地清单](../configs/subset_400.json)
 
-Slurm 在 `h200-ali-01` 上先执行 Full（80609），再执行 Window（80612），每组各 3 个单卡分片。Slurm 资源类型为 `h200`，运行时 `device.json` 报告 NVIDIA L20X。北京时间 2026 年 12 月 23 日 22:55 至 24 日 05:26，单卡 RTA40 与 Full 重叠，共分配 4 张卡，超过 3 卡上限。两组的时段和并发负载有差异。更新后的提交脚本按作业依赖顺序执行两项评估。[Slurm 提交说明](cloud-run.md#在-slurm-上提交配对基线)
+Slurm 在 `h200-ali-01` 上先执行 Full（80609），再执行 Window（80612），每组各 3 个单卡分片。Slurm 资源类型为 `h200`，运行时 `device.json` 报告 NVIDIA L20X。北京时间 2026 年 12 月 23 日 22:55 至 24 日 05:26，单卡 RTA40 与 Full 重叠，共分配 4 张卡，超过本项目当前最多 2 张卡的限制。这是历史运行条件的记录，不能作为当前受限预算下的主结果。两组的时段和并发负载有差异。更新后的提交脚本按作业依赖顺序执行两项评估。[Slurm 提交说明](cloud-run.md#在-slurm-上提交配对基线)
 
 首批 9 条 GPU 闭环轨迹覆盖两个初态和多种预算设置，记录 187 次调用。首次部署的记录见[逐回合表](../results/pilot_summary.csv)和[逐轮表](../results/pilot_turns.csv)。
 

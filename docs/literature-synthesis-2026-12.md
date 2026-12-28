@@ -41,6 +41,8 @@ ICLR 2026 的 **SP-VLA** 将模型调度和 token pruning 结合，**OneTwoVLA**
 
 ### 需要谨慎使用的线索
 
+- **QCC / O(1) KV Cache** 是 2026-12-19 的公开项目与 alphaXiv 页面，当前可核验的是项目说明和代码仓库。它将完整历史与活跃 GPU prompt state 分离，并从 host memory 召回页面。本项目只迁移这个抽象到 prompt-history admission，暂不把其 kernel、压缩倍率或 serving 数字写成已复现实验。[GitHub](https://github.com/Marchematics/qcc-transformer) · [alphaXiv](https://www.alphaxiv.org/abs/2612.qcc)
+
 - **Sutradhara** 的 DOI 元数据对应 ASPLOS 2027，项目本地 PDF 已核读其工具执行期间的 prefill、句柄续算和 KV 优先级。它是很近的体系结构参照，正式发表年份和完整实验范围应按论文集页面再次确认。
 - **Adaptive Test-Time Compute Allocation via Constrained Policy Optimization**（[arXiv:2604.14853](https://arxiv.org/abs/2604.14853)）把平均 compute budget 约束分解成 oracle action，再学习轻量分类器。它进一步说明“oracle 生成标签再训练小路由器”是常见范式，不能单独当作 CQL 的新意。
 - **Hard and Soft Real-Time DNN Inference Scheduling**（[arXiv:2610.29503](https://arxiv.org/abs/2610.29503)）采用 learned scheduler 加 deterministic safety layer 的结构。它是 Rule Shield 设计的直接相邻模式，目前不是已核验的正式顶会论文。

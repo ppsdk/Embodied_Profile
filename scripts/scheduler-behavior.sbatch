@@ -27,6 +27,7 @@ if (( $# > 2 )) || [[ ! "$ordinal_filter" =~ ^(all|[1-9]|[1-3][0-9]|40)$ ]]; the
     echo "expected optional LIBERO panel ordinal 1..40 or all" >&2
     exit 2
 fi
+context_mode=full
 case "$policy" in
     native|ngram-4)
         family=turbo
@@ -54,7 +55,20 @@ case "$policy" in
         prefix_args=(--no-enable-prefix-caching)
         runtime_args=()
         ;;
-    *) echo "usage: sbatch scheduler-behavior.sbatch {native|ngram-4|pear-native|pear-dflash-7}" >&2; exit 2 ;;
+    pear-active)
+        family=pear
+        model_revision=65176e435e5fa80a059ebfafaf8215e6ad00a83e
+        served_model=pear
+        memory_fraction=0.64
+        image_limit=100
+        max_model_len=32768
+        request_max_tokens=16000
+        fit_args=(--fit-context --fit-context-reserve-tokens 1024)
+        prefix_args=(--no-enable-prefix-caching)
+        runtime_args=()
+        context_mode=active
+        ;;
+    *) echo "usage: sbatch scheduler-behavior.sbatch {native|ngram-4|pear-native|pear-dflash-7|pear-active}" >&2; exit 2 ;;
 esac
 
 shared="/DATA/sync/$USER/Embodied_Profile"
@@ -158,7 +172,7 @@ run_episode() {
     echo "START $policy $stem $(date -Is)"
     curl -fsS "$url/metrics" > "$local_out/$stem.before.metrics"
     bash scripts/run-libero.sh --endpoint "$url/v1" --suite "$suite" --task-id "$task_id" --trial-id "$trial_id" \
-        --context full --model "$served_model" --behavior-policy "$policy" --max-calls 80 --max-tokens "$request_max_tokens" --request-timeout-s 600 \
+        --context "$context_mode" --model "$served_model" --behavior-policy "$policy" --max-calls 80 --max-tokens "$request_max_tokens" --request-timeout-s 600 \
         "${fit_args[@]}" --seed 64 --temperature 0 --top-p 1 \
         --prefix-cache "$([[ ${#prefix_args[@]} -eq 1 && ${prefix_args[0]} == --enable-prefix-caching ]] && echo enabled || echo disabled)" \
         --gpu-uuid "$uuid" --return-token-ids \

@@ -84,7 +84,8 @@ def trace_observation_hashes(report_path: Path) -> dict[int, str]:
 def behavior_action(config: dict[str, Any]) -> SchedulerAction:
     name = str(config.get("behavior_policy", "native"))
     aliases = {"native": "native", "ngram": "ngram-4", "dflash": "dflash-7",
-               "pear-native": "native", "pear-dflash-7": "dflash-7"}
+               "pear-native": "native", "pear-dflash-7": "dflash-7",
+               "pear-active": "native+kv-active"}
     action_name = aliases.get(name, name)
     if "+kv-" in action_name:
         return SchedulerAction.parse(action_name)
