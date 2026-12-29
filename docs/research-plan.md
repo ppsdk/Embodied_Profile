@@ -204,7 +204,7 @@ TurboRUA 使用原生解码和通用 n-gram 作为对照。PEAR 使用原生解�
 
 2026-12-25 的 CPU 分析读取了 LIBERO400 的 800 个闭环回合和 15,864 个有效动作事件。输出 token 的 P50/P95 为 470/7,741，1,843 个动作超过 4,096 token。长输出占全部输出 token 的比例在 LIBERO-10、Goal、Object、Spatial 中分别为 63.3%、72.5%、48.2% 和 43.2%。Full 与 Window 的成功率为 69.25% 和 68.25%，说明长尾确实存在，但官方窗口没有带来成功率或 P95 的稳定改善。
 
-这批数据足以证明需要处理长尾，不能直接训练 offline CQL。已有闭环轨迹每个状态只执行了一个原生策略，固定输入解码实验只有 12 个状态拥有 native 与候选后端配对，而且 PEAR DFlash2 尚未有闭环结果。因此当前没有足够的 action coverage，也不能从现有日志识别状态条件的 backend 最优动作或长期 RL 价值。
+这批数据足以证明需要处理长尾，不能直接训练 offline CQL。已有闭环轨迹每个状态只执行了一个原生策略，固定输入解码实验只有 12 个状态拥有 native 与候选后端配对。PEAR DFlash2 闭环面板已经完成，但真实 observation hash 对齐后只有 43 个严格同状态多行为状态，因此仍没有足够的 action coverage 来识别长期 RL 价值。
 
 **分析结论。** 先不实现 CQL policy，也不启动大规模闭环 GPU 作业。第一件实现工作是 `scheduler-dataset` 和 `trace-replay` 两个基础组件。它们在同一初态、同一观测版本和同一动作历史下采集 native、DFlash2 多草稿长度、n-gram、slack heuristic 和合法随机动作的完整分支，记录 runtime cost、动作版本、下一状态和终局结果。随后用 contextual bandit 与离线 oracle 做第一轮分析。只有当不同状态的最优动作存在稳定差异，并且 oracle 相对固定策略有可观上界，才实现 CQL scheduler。
 
@@ -220,9 +220,53 @@ TurboRUA 使用原生解码和通用 n-gram 作为对照。PEAR 使用原生解�
 
 ### 2026-12-28 实验更新
 
-PEAR active-history 40 回合机制面板已完成。相对于同一 40 个初态的 full-history native，active-history 将每次调用的 prompt token 从 12,125 降到 11,576，峰值显存从 91.35 GiB 降到 90.83 GiB，GPU 利用率保持在 93.87%。动作就绪 P50/P95 为 10.08/96.15 秒，full-history 为 9.61/94.64 秒。active-history 成功 24/40，full-history 成功 22/40，配对结果有 2 个 active-only 成功，没有 full-only 成功。
+PEAR native 与官方 DFlash2-7 的 LIBERO-40 闭环基线已完成。native 成功 22/40，DFlash2-7 成功 23/40，动作就绪 P50/P95 分别为 9.665/93.068 秒和 3.935/25.590 秒。native 产生 424 个有效动作，DFlash2-7 产生 405 个。真实 observation hash 对齐后得到 861 个 transition、818 个状态和 43 个严格同状态多行为状态。测试集上 bandit 覆盖 66/130 个状态，bandit 与 observed oracle 的平均单步动作就绪延迟为 13.280 秒和 13.255 秒。native 只在这 66 个状态中的 16 个有记录，不能把 48.161 秒写成三方匹配比较。
+
+对 40 个相同初态做 episode-level 配对后，DFlash2-7 的回合 P95 动作就绪时间比 native 平均低 58.4 秒，95% paired bootstrap 区间为 [−72.0, −45.2] 秒。成功率差异为 +2.5 个百分点，区间为 [−7.5, 12.5] 个百分点。这个结果把下一轮问题具体化为后端 trade-off 的状态条件选择，而不是继续验证固定 DFlash2 是否更快。
+
+PEAR active-history 40 回合机制面板也已完成。相对于同一 40 个初态的 full-history native，active-history 将每次调用的 prompt token 从 12,125 降到 11,576，峰值显存从 91.35 GiB 降到 90.83 GiB，GPU 利用率保持在 93.87%。动作就绪 P50/P95 为 10.08/96.15 秒，full-history 为 9.61/94.64 秒。active-history 成功 24/40，full-history 成功 22/40，配对结果有 2 个 active-only 成功，没有 full-only 成功。
 
 这组结果把 QCC 迁移定位为 prompt admission 和显存消融，不把它写成端到端尾延迟加速。CQL 仍未进入主实验。当前下一步是采集同一 observation version 的 native 与 DFlash2 分支，先复核 support-matched bandit 是否留下长期收益缺口，再决定是否训练 CQL。
+
+### 2026-12-29 证据审计与下一轮实验
+
+证据审计见 [实验结果与证据链审计](evidence-audit.md)。下一轮的科学问题收敛为：在同一 observation version 和相同动作历史下，后端选择是否改变后续闭环回报，而不是只改变单次 decode 延迟。
+
+#### 阶段 A：同观测版本分支采集
+
+先使用 PEAR LIBERO-40 开发面板，保持模型 revision、chat template、seed 64、temperature 0、top-p 1、上下文上限 32,768、请求上限 16,000、单卡 H200 和关闭跨请求 prefix cache。每个分支点保存环境快照、观测 hash、历史 hash 和控制器状态，随后分别执行 `native+kv-recompute` 与 `dflash-7+kv-recompute`。分支必须在同一观测提交点复制，不能通过两个独立回合的 decision index 对齐。
+
+每个分支记录动作就绪时间、解析结果、请求失败、动作版本是否过期、GPU 时间、峰值显存、输出 token、后续 observation hash 和终局成功。保留完整 trace 和 replay 校验结果。若分支执行会改变模拟器随机状态，先固定状态快照和随机数流，再确认两条分支只在后端动作上不同。
+
+#### 阶段 B：非 RL 路由判别
+
+在分支数据冻结后，按任务和初态划分 train、valid、test，同一分支组不得跨分区。比较四个策略。
+
+| 策略 | 作用 |
+| --- | --- |
+| Native | 可靠性和成功率基线 |
+| Static-fast | 始终选择 DFlash2-7，测量固定快后端的收益与风险 |
+| Slack heuristic | 只用 observation age、freshness slack、显存水位和近期延迟进行规则路由 |
+| Support-matched bandit | 只在测试状态实际观测到的动作中选择，作为非 RL 上限前的可部署诊断 |
+
+Observed oracle 只报告单步上界，不拼接成长回合。主表必须同时给出任务成功、有效动作率、请求完成率、freshness miss、动作就绪 P50/P95/P99、完整回合耗时、GPU 时间和峰值显存。延迟和成功率按初态配对，并报告 bootstrap 或 Wilson 区间。
+
+#### 阶段 C：CQL 进入条件
+
+CQL 的工作目标和进入条件如下。100 个严格同状态多行为分支点是当前的覆盖目标，最终阈值应在看到分支成本和方差后冻结。
+
+1. 达到覆盖目标的严格同状态多行为分支点，且 native 与 DFlash2 的解析率和请求完成率均达到预先设定的可用阈值。
+2. bandit 在同一支持集上仍与 observed oracle 存在可重复差距，差距来自 episode return 或 freshness 约束，而不是只来自未匹配的 latency 均值。
+3. 分支轨迹包含后续 observation 和终局成功，能够计算跨决策 return。固定输入 decode 记录只用于成本诊断，不补写任务成功。
+
+若任一条件不满足，论文收敛为 freshness-constrained state-conditioned routing，CQL 保留为未完成方向或后续消融。若条件满足，才运行 Rule-only、CQL-without-shield 和 Rule+CQL，并在 PEAR 留出初态和 TurboRUA 做跨模型检查。
+
+#### 执行优先级
+
+1. 完成分支 rollout 的状态快照、版本校验和 replay 验证。
+2. 重建 PEAR 分支数据集，确认 exact-match coverage 和每种动作的可用率。
+3. 运行四个非 RL 策略，冻结阈值后再看 held-out 结果。
+4. 只有通过 CQL 门槛才提交单卡 CQL 训练和闭环评估作业。
 
 ## 首个系统实验
 

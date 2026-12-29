@@ -115,7 +115,7 @@ DFlash2 的服务端有效 token 吞吐达到原生的 3.69 倍，decode 时间�
 | PEAR native | 40 | 22 | 424 | 14 | 3 | 9.665 | 93.068 |
 | PEAR DFlash2-7 | 40 | 23 | 405 | 12 | 3 | 3.935 | 25.590 |
 
-真实 observation hash 对齐后得到 861 个 transition、818 个状态和 43 个严格同状态多行为状态。测试划分包含 130 个状态，support-matched contextual bandit 覆盖 66 个状态。共同支持集上，native 的平均动作就绪时间为 48.161 秒，bandit 为 13.280 秒，逐状态 observed oracle 为 13.255 秒。oracle 只使用每个状态已经观测到的结果，不能拼接成一条长期闭环轨迹。Bandit 与 oracle 的接近说明 PEAR 面板目前主要证明了后端选择信号，尚未提供 CQL 长期收益证据。[PEAR 调度器基线](../results/scheduler_pear_baselines.json)
+真实 observation hash 对齐后得到 861 个 transition、818 个状态和 43 个严格同状态多行为状态。测试划分包含 130 个状态，support-matched contextual bandit 覆盖 66 个状态。在这 66 个状态上，bandit 的平均动作就绪时间为 13.280 秒，逐状态 observed oracle 为 13.255 秒。native 只在其中 16 个状态有记录，因此其 48.161 秒均值不能与前两者组成三方匹配比较。oracle 只使用每个状态已经观测到的结果，不能拼接成一条长期闭环轨迹。Bandit 与 oracle 的接近说明 PEAR 面板目前主要证明了后端选择信号，尚未提供 CQL 长期收益证据。[PEAR 调度器基线](../results/scheduler_pear_baselines.json)
 
 该面板满足继续做受支持集约束的路由分析，尚不满足把 offline CQL 作为主结果的证据门槛。进入 CQL 前需要在同一观测版本上增加分支 rollout，维持两种后端的可解析动作和请求完成率，并在留出初态或第二个模型上比较 episode return、freshness miss、P95 动作就绪时间和 GPU 资源占用。
 
@@ -133,6 +133,21 @@ PEAR active-history 使用与 `pear-native` 相同的 40 个 LIBERO 初态、模
 | active | 24/40 | 454 | 468 | 11,576 | 10.08 / 96.15 | 13 | 1 | 93.87% | 90.83 |
 
 每调用 prompt token 减少 4.5%，峰值显存降低约 0.52 GiB，GPU 利用率基本不变。动作就绪 P50 和 P95 没有降低，active-history 的成功差异来自两个 active-only 成功回合，配对结果中没有 full-only 成功回合。由于 active-history 改变了后续观测和回合长度，不能把这两个成功回合解释成历史策略的因果提升。该结果支持把 active-history 保留为轻量 prompt admission 与显存消融，暂不把它写成主要加速来源，也不把 QCC 的 kernel 或 KV 压缩收益归因到本项目。
+
+### PEAR 后端的逐初态 trade-off 分析
+
+使用 `scripts/analyze-pear-paired-tradeoff.py` 对 native 与 DFlash2-7 的 40 个相同 `(suite, task_id, trial_id)` 初态进行 episode-level 配对。每个回合的 P50、P95 和平均动作就绪时间先在回合内计算，再做按初态重采样的 paired bootstrap。差值按 DFlash2 减 native 计算，结果保存在 [pear_paired_tradeoff.json](../results/pear_paired_tradeoff.json)。
+
+| 指标 | Native 回合均值 | DFlash2-7 回合均值 | DFlash2 − Native | 95% bootstrap 区间 |
+| --- | ---: | ---: | ---: | ---: |
+| 成功率 | 55.0% | 57.5% | +2.5 pp | [−7.5, 12.5] pp |
+| 回合 P50 动作就绪（秒） | 16.011 | 6.127 | −9.884 | [−14.207, −6.374] |
+| 回合 P95 动作就绪（秒） | 84.235 | 25.819 | −58.415 | [−72.016, −45.247] |
+| 回合平均动作就绪（秒） | 25.854 | 8.605 | −17.250 | [−21.775, −13.315] |
+| 有效动作数 | 10.600 | 10.125 | −0.475 | [−1.475, 0.475] |
+| 回合墙钟（秒） | 268.753 | 88.406 | −180.347 | [−213.328, −147.389] |
+
+两种后端共同成功 20 个初态，native-only 成功 2 个，DFlash2-only 成功 3 个。该分析支持固定快速后端带来显著等待收益，同时伴随动作轨迹和终局结果变化。它仍然是固定策略的配对分析，没有训练或部署 adaptive scheduler，也没有把单步 oracle 拼接为 episode。
 
 ## 回合停止原因
 
